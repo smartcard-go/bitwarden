@@ -21,6 +21,10 @@ Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic *
 3. **Secret-Free Configuration & Logging (`internal/config`, `internal/logging`)**:
    - `clikit/config` rejects passwords, PINs, tokens, and keys if placed in `config.yaml`.
    - `slog` wraps all handlers in a secret-redacting handler plus `Redacted` / `RedactedBytes` `LogValuer` types.
+4. **Automatic Locking (`internal/vault`, `internal/syslock`)**:
+   - Idle timeout (`--lock-timeout`, default `15m`) plus optional hard cap (`--max-unlock-duration`).
+   - Locks immediately on OS screen lock (`--lock-on-screen-lock`, default `true`: Linux `login1`/`ScreenSaver` D-Bus; macOS `CGSSessionScreenIsLocked`) and system suspend/wake (`--lock-on-sleep`, default `true`: Linux `PrepareForSleep` + wall-vs-monotonic clock-jump detector).
+   - `SIGUSR1` immediately locks the daemon for custom screen-lock/idle hooks (`kill -USR1`).
 
 ## Build & Proto Generation
 
@@ -38,7 +42,7 @@ make test           # go test -race -count=1 ./...
 Start the daemon (or install [systemd user unit](docs/systemd/bitwarden-server.service) / [launchd plist](docs/launchd/com.smartcard-go.bitwarden-server.plist)):
 
 ```sh
-./bin/bitwarden-server serve --lock-timeout 15m
+./bin/bitwarden-server serve --lock-timeout 15m --max-unlock-duration 4h
 ```
 
 Authenticate and query your vault from another terminal:

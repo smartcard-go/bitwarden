@@ -6,6 +6,7 @@ package config
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,14 +76,17 @@ type CommonConfig struct {
 // ServerConfig holds resolved configuration for bitwarden-server.
 type ServerConfig struct {
 	CommonConfig
-	ServerURL     string
-	Region        string
-	LockTimeout   time.Duration
-	DeviceName    string
-	AllowExes     []string
-	StateDir      string
-	FidoTransport string
-	FidoDevice    string
+	ServerURL         string
+	Region            string
+	LockTimeout       time.Duration
+	MaxUnlockDuration time.Duration
+	LockOnScreenLock  bool
+	LockOnSleep       bool
+	DeviceName        string
+	AllowExes         []string
+	StateDir          string
+	FidoTransport     string
+	FidoDevice        string
 }
 
 // ClientConfig holds resolved configuration for bitwarden-client.
@@ -103,13 +107,16 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		configFile = os.Getenv("BITWARDEN_CONFIG")
 	}
 	defaults := map[string]any{
-		"socket":         ipc.DefaultSocketPath(),
-		"log-level":      "info",
-		"log-format":     "text",
-		"region":         "us",
-		"lock-timeout":   "15m",
-		"state-dir":      state.DefaultStateDir(),
-		"fido-transport": "auto",
+		"socket":              ipc.DefaultSocketPath(),
+		"log-level":           "info",
+		"log-format":          "text",
+		"region":              "us",
+		"lock-timeout":        "15m",
+		"max-unlock-duration": "0s",
+		"lock-on-screen-lock": true,
+		"lock-on-sleep":       true,
+		"state-dir":           state.DefaultStateDir(),
+		"fido-transport":      "auto",
 	}
 	v, used, err := clikitcfg.Load(cmd, clikitcfg.Options{
 		AppName:       AppName,
@@ -129,14 +136,17 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 			LogLevel:   resolveString(v, cmd, "log-level", "server.log-level", "log-level"),
 			LogFormat:  resolveString(v, cmd, "log-format", "server.log-format", "log-format"),
 		},
-		ServerURL:     resolveString(v, cmd, "server-url", "server.server-url", "server-url"),
-		Region:        resolveString(v, cmd, "region", "server.region", "region"),
-		LockTimeout:   resolveDuration(v, cmd, "lock-timeout", 15*time.Minute, "server.lock-timeout", "lock-timeout"),
-		DeviceName:    resolveString(v, cmd, "device-name", "server.device-name", "device-name"),
-		AllowExes:     resolveStringSlice(v, cmd, "allow-exe", "server.allow-exe", "allow-exe"),
-		StateDir:      resolveString(v, cmd, "state-dir", "server.state-dir", "state-dir"),
-		FidoTransport: resolveString(v, cmd, "fido-transport", "server.fido-transport", "fido-transport"),
-		FidoDevice:    resolveString(v, cmd, "fido-device", "server.fido-device", "fido-device"),
+		ServerURL:         resolveString(v, cmd, "server-url", "server.server-url", "server-url"),
+		Region:            resolveString(v, cmd, "region", "server.region", "region"),
+		LockTimeout:       resolveDuration(v, cmd, "lock-timeout", 15*time.Minute, "server.lock-timeout", "lock-timeout"),
+		MaxUnlockDuration: resolveDuration(v, cmd, "max-unlock-duration", 0, "server.max-unlock-duration", "max-unlock-duration"),
+		LockOnScreenLock:  resolveBool(v, cmd, "lock-on-screen-lock", "server.lock-on-screen-lock", "lock-on-screen-lock"),
+		LockOnSleep:       resolveBool(v, cmd, "lock-on-sleep", "server.lock-on-sleep", "lock-on-sleep"),
+		DeviceName:        resolveString(v, cmd, "device-name", "server.device-name", "device-name"),
+		AllowExes:         resolveStringSlice(v, cmd, "allow-exe", "server.allow-exe", "allow-exe"),
+		StateDir:          resolveString(v, cmd, "state-dir", "server.state-dir", "state-dir"),
+		FidoTransport:     resolveString(v, cmd, "fido-transport", "server.fido-transport", "fido-transport"),
+		FidoDevice:        resolveString(v, cmd, "fido-device", "server.fido-device", "fido-device"),
 	}
 	return cfg, nil
 }
@@ -201,7 +211,10 @@ func resolveBool(v *viper.Viper, cmd *cobra.Command, flagKey string, yamlKeys ..
 	if cmd != nil && cmd.Flags().Changed(flagKey) {
 		return v.GetBool(flagKey)
 	}
-	if _, ok := lookupEnv(flagKey); ok {
+	if val, ok := lookupEnv(flagKey); ok {
+		if b, err := strconv.ParseBool(strings.TrimSpace(val)); err == nil {
+			return b
+		}
 		return v.GetBool(flagKey)
 	}
 	for _, k := range yamlKeys {
@@ -218,7 +231,14 @@ func resolveDuration(v *viper.Viper, cmd *cobra.Command, flagKey string, fallbac
 			return d
 		}
 	}
-	if _, ok := lookupEnv(flagKey); ok {
+	if val, ok := lookupEnv(flagKey); ok {
+		trimmed := strings.TrimSpace(val)
+		if trimmed == "0" {
+			return 0
+		}
+		if d, err := time.ParseDuration(trimmed); err == nil && d >= 0 {
+			return d
+		}
 		return v.GetDuration(flagKey)
 	}
 	for _, k := range yamlKeys {

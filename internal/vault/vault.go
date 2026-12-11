@@ -51,6 +51,7 @@ type Options struct {
 	DefaultRegion     string
 	AllowInsecureHTTP bool
 	LockTimeout       time.Duration
+	MaxUnlockDuration time.Duration
 	DeviceID          string
 	DeviceName        string
 	HTTPClient        *http.Client
@@ -125,10 +126,14 @@ type Vault struct {
 	rawFolders []bwapi.FolderResponse
 	lastSync   time.Time
 
-	lockTimeout  time.Duration
-	lockTimer    *time.Timer
-	lockTimerGen uint64
-	lockDeadline time.Time
+	lockTimeout       time.Duration
+	lockTimer         *time.Timer
+	lockTimerGen      uint64
+	lockDeadline      time.Time
+	maxUnlockDuration time.Duration
+	maxLockTimer      *time.Timer
+	maxLockTimerGen   uint64
+	maxLockDeadline   time.Time
 
 	defaultServerURL  string
 	defaultRegion     string
@@ -163,6 +168,7 @@ func New(opts Options) *Vault {
 		orgKeys:           make(map[string]*memsec.Secret),
 		encOrgKeys:        make(map[string]string),
 		lockTimeout:       opts.LockTimeout,
+		maxUnlockDuration: opts.MaxUnlockDuration,
 		defaultServerURL:  opts.DefaultServerURL,
 		defaultRegion:     region,
 		allowInsecureHTTP: opts.AllowInsecureHTTP,
@@ -247,8 +253,10 @@ func (v *Vault) Status(caller ipc.PeerCred) *bitwardenv1.AuthStatus {
 	if !v.lastSync.IsZero() {
 		st.LastSync = timestamppb.New(v.lastSync)
 	}
-	if v.state == bitwardenv1.AuthState_AUTH_STATE_UNLOCKED && !v.lockDeadline.IsZero() {
-		st.LockExpiresAt = timestamppb.New(v.lockDeadline)
+	if v.state == bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+		if expires := earliestNonZero(v.lockDeadline, v.maxLockDeadline); !expires.IsZero() {
+			st.LockExpiresAt = timestamppb.New(expires)
+		}
 	}
 	return st
 }
@@ -575,6 +583,7 @@ func (v *Vault) activateSession(
 	}
 	v.prfRPID = prfRPID
 	v.resetIdleTimerLocked()
+	v.startMaxLockTimerLocked()
 	memsec.PurgeSecretHeap()
 	return nil
 }
@@ -741,6 +750,7 @@ func (v *Vault) finishUnlockLocked(userKey []byte) error {
 	}
 	v.state = bitwardenv1.AuthState_AUTH_STATE_UNLOCKED
 	v.resetIdleTimerLocked()
+	v.startMaxLockTimerLocked()
 	memsec.PurgeSecretHeap()
 	return nil
 }
@@ -753,11 +763,26 @@ func (v *Vault) Lock() {
 	v.lockLocked()
 }
 
+// LockWithReason destroys decrypted key enclaves if the vault is currently
+// unlocked, logging the lock trigger reason. It is a no-op when locked or logged out.
+func (v *Vault) LockWithReason(reason string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+		return
+	}
+	if v.logger != nil {
+		v.logger.Info("auto-locking vault", "reason", reason)
+	}
+	v.lockLocked()
+}
+
 func (v *Vault) lockLocked() {
 	if v.state == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
 		return
 	}
 	v.stopIdleTimerLocked()
+	v.stopMaxLockTimerLocked()
 	if v.userSymKey != nil {
 		v.userSymKey.Destroy()
 		v.userSymKey = nil
@@ -796,6 +821,7 @@ func (v *Vault) Logout() {
 
 func (v *Vault) purgeAllLocked() {
 	v.stopIdleTimerLocked()
+	v.stopMaxLockTimerLocked()
 	if v.userSymKey != nil {
 		v.userSymKey.Destroy()
 		v.userSymKey = nil
@@ -855,6 +881,56 @@ func (v *Vault) stopIdleTimerLocked() {
 		v.lockTimer = nil
 	}
 	v.lockDeadline = time.Time{}
+}
+
+func (v *Vault) startMaxLockTimerLocked() {
+	if v.maxUnlockDuration <= 0 {
+		v.maxLockDeadline = time.Time{}
+		return
+	}
+	if v.maxLockTimer != nil {
+		v.maxLockTimer.Stop()
+	}
+	v.maxLockTimerGen++
+	gen := v.maxLockTimerGen
+	v.maxLockDeadline = v.now().Add(v.maxUnlockDuration)
+	v.maxLockTimer = time.AfterFunc(v.maxUnlockDuration, func() {
+		v.lockMaxIfGeneration(gen)
+	})
+}
+
+func (v *Vault) stopMaxLockTimerLocked() {
+	v.maxLockTimerGen++
+	if v.maxLockTimer != nil {
+		v.maxLockTimer.Stop()
+		v.maxLockTimer = nil
+	}
+	v.maxLockDeadline = time.Time{}
+}
+
+func (v *Vault) lockMaxIfGeneration(gen uint64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.maxLockTimerGen != gen || v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+		return
+	}
+	if v.logger != nil {
+		v.logger.Info("auto-locking vault after max unlock duration", "max_duration", v.maxUnlockDuration)
+	}
+	v.lockLocked()
+}
+
+func earliestNonZero(a, b time.Time) time.Time {
+	switch {
+	case a.IsZero():
+		return b
+	case b.IsZero():
+		return a
+	case b.Before(a):
+		return b
+	default:
+		return a
+	}
 }
 
 // Sync fetches the latest encrypted vault data from Bitwarden, refreshing the

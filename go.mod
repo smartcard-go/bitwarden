@@ -12,6 +12,7 @@ require (
 	connectrpc.com/connect/v2 v2.2.0
 	connectrpc.com/validate v0.9.0
 	github.com/awnumar/memguard v0.23.0
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/smartcard-go/clikit v0.0.0-20261211094228-284ea82229ea
 	github.com/smartcard-go/ctap v0.0.0-20261211142218-4db09ff35a58
 	github.com/smartcard-go/hid v0.0.0-20261211141821-c3dc91b4d61b

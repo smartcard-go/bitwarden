@@ -21,6 +21,7 @@ import (
 	"github.com/smartcard-go/bitwarden/internal/memsec"
 	"github.com/smartcard-go/bitwarden/internal/server"
 	"github.com/smartcard-go/bitwarden/internal/state"
+	"github.com/smartcard-go/bitwarden/internal/syslock"
 	"github.com/smartcard-go/bitwarden/internal/vault"
 )
 
@@ -52,18 +53,21 @@ func run(args []string) int {
 }
 
 type flags struct {
-	configFile    string
-	socket        string
-	logLevel      string
-	logFormat     string
-	serverURL     string
-	region        string
-	lockTimeout   time.Duration
-	deviceName    string
-	allowExes     []string
-	stateDir      string
-	fidoTransport string
-	fidoDevice    string
+	configFile        string
+	socket            string
+	logLevel          string
+	logFormat         string
+	serverURL         string
+	region            string
+	lockTimeout       time.Duration
+	maxUnlockDuration time.Duration
+	lockOnScreenLock  bool
+	lockOnSleep       bool
+	deviceName        string
+	allowExes         []string
+	stateDir          string
+	fidoTransport     string
+	fidoDevice        string
 }
 
 func newRootCmd() *cobra.Command {
@@ -86,6 +90,9 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&f.serverURL, "server-url", "", "custom Bitwarden or Vaultwarden base URL")
 	pf.StringVar(&f.region, "region", "us", "Bitwarden cloud region: us or eu")
 	pf.DurationVar(&f.lockTimeout, "lock-timeout", 15*time.Minute, "idle auto-lock timeout (0 disables)")
+	pf.DurationVar(&f.maxUnlockDuration, "max-unlock-duration", 0, "hard maximum unlock duration regardless of activity (0 disables)")
+	pf.BoolVar(&f.lockOnScreenLock, "lock-on-screen-lock", true, "auto-lock vault when OS screen locks")
+	pf.BoolVar(&f.lockOnSleep, "lock-on-sleep", true, "auto-lock vault when system sleeps or suspends")
 	pf.StringVar(&f.deviceName, "device-name", "", "device name reported to Bitwarden")
 	pf.StringSliceVar(&f.allowExes, "allow-exe", nil, "optional peer executable path allowlist")
 	pf.StringVar(&f.stateDir, "state-dir", state.DefaultStateDir(), "directory for non-secret local state (device_id)")
@@ -128,6 +135,9 @@ func newRootCmd() *cobra.Command {
 				s.Row("Server URL", cfg.ServerURL)
 			}
 			s.Row("Lock timeout", cfg.LockTimeout.String())
+			s.Row("Max unlock duration", cfg.MaxUnlockDuration.String())
+			s.Row("Lock on screen lock", fmt.Sprintf("%v", cfg.LockOnScreenLock))
+			s.Row("Lock on sleep", fmt.Sprintf("%v", cfg.LockOnSleep))
 			s.Row("State dir", cfg.StateDir)
 			s.Row("FIDO transport", cfg.FidoTransport)
 			if len(cfg.AllowExes) > 0 {
@@ -178,13 +188,29 @@ func runServe(cmd *cobra.Command, f *flags) error {
 	}
 
 	v := vault.New(vault.Options{
-		DefaultServerURL: cfg.ServerURL,
-		DefaultRegion:    cfg.Region,
-		LockTimeout:      cfg.LockTimeout,
-		DeviceID:         deviceID,
-		DeviceName:       cfg.DeviceName,
-		Logger:           logger,
+		DefaultServerURL:  cfg.ServerURL,
+		DefaultRegion:     cfg.Region,
+		LockTimeout:       cfg.LockTimeout,
+		MaxUnlockDuration: cfg.MaxUnlockDuration,
+		DeviceID:          deviceID,
+		DeviceName:        cfg.DeviceName,
+		Logger:            logger,
 	})
+
+	watchCtx, cancelWatch := context.WithCancel(cmd.Context())
+	syslockDone := syslock.Start(watchCtx, syslock.Options{
+		LockOnScreenLock: cfg.LockOnScreenLock,
+		LockOnSleep:      cfg.LockOnSleep,
+		LockOnSignalUSR1: true,
+		Logger:           logger,
+		OnLock: func(reason syslock.Reason) {
+			v.LockWithReason(string(reason))
+		},
+	})
+	defer func() {
+		cancelWatch()
+		<-syslockDone
+	}()
 
 	logger.Info("starting bitwarden-server",
 		"version", version,
@@ -192,6 +218,9 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		"uid", os.Getuid(),
 		"hardened_runtime", memsec.SecretModeSupported(),
 		"lock_timeout", cfg.LockTimeout,
+		"max_unlock_duration", cfg.MaxUnlockDuration,
+		"lock_on_screen_lock", cfg.LockOnScreenLock,
+		"lock_on_sleep", cfg.LockOnSleep,
 	)
 
 	return server.ServeUnix(cmd.Context(), cfg.Socket, server.Options{

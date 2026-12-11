@@ -10,6 +10,9 @@ server:
   region: us # or eu
   # server-url: https://vault.example.com # self-hosted Bitwarden / Vaultwarden
   lock-timeout: 15m
+  max-unlock-duration: 0s # hard cap regardless of activity (0s disables)
+  lock-on-screen-lock: true
+  lock-on-sleep: true
   device-name: workstation
   # allow-exe:
   #   - /usr/local/bin/bitwarden-client

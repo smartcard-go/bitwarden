@@ -1,0 +1,202 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/smartcard-go/clikit/clierr"
+	"github.com/smartcard-go/clikit/cobrax"
+	"github.com/smartcard-go/clikit/sheet"
+	"github.com/spf13/cobra"
+
+	"github.com/smartcard-go/bitwarden/internal/config"
+	"github.com/smartcard-go/bitwarden/internal/ipc"
+	"github.com/smartcard-go/bitwarden/internal/logging"
+	"github.com/smartcard-go/bitwarden/internal/memsec"
+	"github.com/smartcard-go/bitwarden/internal/server"
+	"github.com/smartcard-go/bitwarden/internal/state"
+	"github.com/smartcard-go/bitwarden/internal/vault"
+)
+
+var (
+	version = "dev"
+	commit  = "none"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	root := newRootCmd()
+	err := cobrax.Execute(ctx, root, args, root.ErrOrStderr())
+	if err == nil {
+		return clierr.ExitOK
+	}
+	if err == cobrax.ErrHelpShown {
+		return clierr.ExitUsage
+	}
+	if msg := clierr.Reason(err); msg != "" {
+		_, _ = fmt.Fprintf(root.ErrOrStderr(), "%s: %s\n", root.Name(), msg)
+	}
+	return clierr.ExitCode(err)
+}
+
+type flags struct {
+	configFile    string
+	socket        string
+	logLevel      string
+	logFormat     string
+	serverURL     string
+	region        string
+	lockTimeout   time.Duration
+	deviceName    string
+	allowExes     []string
+	stateDir      string
+	fidoTransport string
+	fidoDevice    string
+}
+
+func newRootCmd() *cobra.Command {
+	f := &flags{}
+	root := &cobra.Command{
+		Use:           "bitwarden-server",
+		Short:         "Hardened Bitwarden vault daemon communicating over Connect-RPC v2 Unix domain sockets",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runServe(cmd, f)
+		},
+	}
+
+	pf := root.PersistentFlags()
+	pf.StringVar(&f.configFile, "config", "", "config file path (YAML, TOML, or JSON)")
+	pf.StringVar(&f.socket, "socket", ipc.DefaultSocketPath(), "Unix domain socket path")
+	pf.StringVar(&f.logLevel, "log-level", "info", "log level: debug, info, warn, error")
+	pf.StringVar(&f.logFormat, "log-format", "text", "log format: text or json")
+	pf.StringVar(&f.serverURL, "server-url", "", "custom Bitwarden or Vaultwarden base URL")
+	pf.StringVar(&f.region, "region", "us", "Bitwarden cloud region: us or eu")
+	pf.DurationVar(&f.lockTimeout, "lock-timeout", 15*time.Minute, "idle auto-lock timeout (0 disables)")
+	pf.StringVar(&f.deviceName, "device-name", "", "device name reported to Bitwarden")
+	pf.StringSliceVar(&f.allowExes, "allow-exe", nil, "optional peer executable path allowlist")
+	pf.StringVar(&f.stateDir, "state-dir", state.DefaultStateDir(), "directory for non-secret local state (device_id)")
+	pf.StringVar(&f.fidoTransport, "fido-transport", "auto", "default FIDO transport: auto, hid, nfc")
+	pf.StringVar(&f.fidoDevice, "fido-device", "", "default FIDO device selector")
+
+	serveCmd := &cobra.Command{
+		Use:   "serve",
+		Short: "start the Bitwarden vault server daemon",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runServe(cmd, f)
+		},
+	}
+
+	cfgCmd := &cobra.Command{
+		Use:   "config",
+		Short: "inspect resolved server configuration",
+	}
+	cfgCmd.AddCommand(&cobra.Command{
+		Use:   "show",
+		Short: "show active config file and resolved non-secret settings",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.LoadServer(cmd, f.configFile)
+			if err != nil {
+				return err
+			}
+			s := sheet.New(cmd.OutOrStdout())
+			cfgUsed := cfg.ConfigUsed
+			if cfgUsed == "" {
+				cfgUsed = "(none)"
+			}
+			s.Row("Config file", cfgUsed)
+			s.Row("Socket", cfg.Socket)
+			s.Row("Log level", cfg.LogLevel)
+			s.Row("Log format", cfg.LogFormat)
+			s.Row("Region", cfg.Region)
+			if cfg.ServerURL != "" {
+				s.Row("Server URL", cfg.ServerURL)
+			}
+			s.Row("Lock timeout", cfg.LockTimeout.String())
+			s.Row("State dir", cfg.StateDir)
+			s.Row("FIDO transport", cfg.FidoTransport)
+			if len(cfg.AllowExes) > 0 {
+				s.Row("Allowed exes", strings.Join(cfg.AllowExes, ", "))
+			}
+			return s.Flush()
+		},
+	})
+
+	versionCmd := &cobra.Command{
+		Use:   "version",
+		Short: "show bitwarden-server version and runtime security features",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "bitwarden-server %s (%s, %s, go=%s, runtime/secret=%v)\n",
+				version, commit, runtime.GOOS+"/"+runtime.GOARCH, runtime.Version(), memsec.SecretModeSupported())
+			return err
+		},
+	}
+
+	root.AddCommand(serveCmd, cfgCmd, versionCmd)
+	cobrax.ApplyNoFileCompletions(root)
+	return root
+}
+
+func runServe(cmd *cobra.Command, f *flags) error {
+	defer memsec.Purge()
+
+	cfg, err := config.LoadServer(cmd, f.configFile)
+	if err != nil {
+		return err
+	}
+	logger, err := logging.New(logging.Config{
+		Level:  cfg.LogLevel,
+		Format: cfg.LogFormat,
+	}, cmd.ErrOrStderr())
+	if err != nil {
+		return clierr.Usage("%v", err)
+	}
+
+	if err := memsec.HardenProcess(); err != nil {
+		logger.Warn("process hardening incomplete", "error", err)
+	}
+
+	deviceID, err := state.LoadOrCreateDeviceID(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+
+	v := vault.New(vault.Options{
+		DefaultServerURL: cfg.ServerURL,
+		DefaultRegion:    cfg.Region,
+		LockTimeout:      cfg.LockTimeout,
+		DeviceID:         deviceID,
+		DeviceName:       cfg.DeviceName,
+		Logger:           logger,
+	})
+
+	logger.Info("starting bitwarden-server",
+		"version", version,
+		"pid", os.Getpid(),
+		"uid", os.Getuid(),
+		"hardened_runtime", memsec.SecretModeSupported(),
+		"lock_timeout", cfg.LockTimeout,
+	)
+
+	return server.ServeUnix(cmd.Context(), cfg.Socket, server.Options{
+		Vault:       v,
+		Logger:      logger,
+		AllowedExes: cfg.AllowExes,
+	})
+}

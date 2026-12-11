@@ -1,0 +1,10 @@
+# Build outputs
+/bin/
+/bitwarden-server
+/bitwarden-client
+
+# Runtime / test artifacts
+*.sock
+*.out
+coverage.txt
+.DS_Store

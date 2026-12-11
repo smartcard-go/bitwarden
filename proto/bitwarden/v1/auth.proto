@@ -1,0 +1,159 @@
+syntax = "proto3";
+
+package bitwarden.v1;
+
+import "bitwarden/v1/types.proto";
+import "buf/validate/validate.proto";
+
+service AuthService {
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc LoginPassword(stream LoginPasswordRequest) returns (stream LoginPasswordResponse);
+  rpc LoginFidoPrf(stream LoginFidoPrfRequest) returns (stream LoginFidoPrfResponse);
+  rpc UnlockPassword(UnlockPasswordRequest) returns (UnlockPasswordResponse);
+  rpc UnlockFidoPrf(stream UnlockFidoPrfRequest) returns (stream UnlockFidoPrfResponse);
+  rpc Lock(LockRequest) returns (LockResponse);
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+  rpc ListFidoDevices(ListFidoDevicesRequest) returns (ListFidoDevicesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message StatusRequest {}
+
+message StatusResponse {
+  AuthStatus status = 1;
+}
+
+message LoginPasswordStart {
+  string email = 1 [(buf.validate.field).string.email = true];
+  bytes password = 2 [(buf.validate.field).bytes.min_len = 1];
+  string server_url = 3;
+  string region = 4;
+}
+
+message TwoFactorCode {
+  TwoFactorProvider provider = 1;
+  string code = 2 [(buf.validate.field).string.min_len = 1];
+  bool remember = 3;
+}
+
+message TwoFactorWebAuthn {
+  string device_selector = 1;
+  string transport = 2;
+}
+
+enum FidoEventKind {
+  FIDO_EVENT_KIND_UNSPECIFIED = 0;
+  FIDO_EVENT_KIND_DEVICE_SELECTION = 1;
+  FIDO_EVENT_KIND_PIN_REQUIRED = 2;
+  FIDO_EVENT_KIND_TOUCH_REQUIRED = 3;
+  FIDO_EVENT_KIND_INFO = 4;
+}
+
+message FidoEvent {
+  FidoEventKind kind = 1;
+  repeated FidoDevice devices = 2;
+  int32 retries_left = 3;
+  string message = 4;
+}
+
+message FidoInput {
+  string selected_device = 1;
+  bytes pin = 2;
+}
+
+message TwoFactorPrompt {
+  repeated TwoFactorProvider providers = 1;
+  bool webauthn_challenge_available = 2;
+  string message = 3;
+}
+
+message LoginPasswordRequest {
+  oneof step {
+    option (buf.validate.oneof).required = true;
+    LoginPasswordStart start = 1;
+    TwoFactorCode two_factor_code = 2;
+    TwoFactorWebAuthn two_factor_webauthn = 3;
+    FidoInput fido_input = 4;
+  }
+}
+
+message LoginPasswordResponse {
+  oneof step {
+    TwoFactorPrompt two_factor_prompt = 1;
+    FidoEvent fido_event = 2;
+    AuthStatus complete = 3;
+  }
+}
+
+message FidoStart {
+  string device_selector = 1;
+  string transport = 2;
+  string server_url = 3;
+  string region = 4;
+}
+
+message LoginFidoPrfRequest {
+  oneof step {
+    option (buf.validate.oneof).required = true;
+    FidoStart start = 1;
+    FidoInput input = 2;
+  }
+}
+
+message LoginFidoPrfResponse {
+  oneof step {
+    FidoEvent event = 1;
+    AuthStatus complete = 2;
+  }
+}
+
+message UnlockPasswordRequest {
+  bytes password = 1 [(buf.validate.field).bytes.min_len = 1];
+}
+
+message UnlockPasswordResponse {
+  AuthStatus status = 1;
+}
+
+message FidoUnlockStart {
+  string device_selector = 1;
+  string transport = 2;
+}
+
+message UnlockFidoPrfRequest {
+  oneof step {
+    option (buf.validate.oneof).required = true;
+    FidoUnlockStart start = 1;
+    FidoInput input = 2;
+  }
+}
+
+message UnlockFidoPrfResponse {
+  oneof step {
+    FidoEvent event = 1;
+    AuthStatus complete = 2;
+  }
+}
+
+message LockRequest {}
+
+message LockResponse {
+  AuthStatus status = 1;
+}
+
+message LogoutRequest {}
+
+message LogoutResponse {
+  AuthStatus status = 1;
+}
+
+message ListFidoDevicesRequest {
+  string transport = 1;
+}
+
+message ListFidoDevicesResponse {
+  repeated FidoDevice devices = 1;
+}

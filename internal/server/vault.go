@@ -1,0 +1,99 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"connectrpc.com/connect/v2"
+
+	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
+	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
+	"github.com/smartcard-go/bitwarden/internal/bwapi"
+	"github.com/smartcard-go/bitwarden/internal/vault"
+)
+
+type vaultHandler struct {
+	bitwardenv1connect.UnimplementedVaultServiceHandler
+	vault  *vault.Vault
+	logger *slog.Logger
+}
+
+func (h *vaultHandler) Sync(ctx context.Context, req *bitwardenv1.SyncRequest) (*bitwardenv1.SyncResponse, error) {
+	if err := h.vault.Sync(ctx, req.Force); err != nil {
+		return nil, mapVaultError(err)
+	}
+	st := h.vault.Status(callerFromCtx(ctx))
+	return &bitwardenv1.SyncResponse{
+		ItemCount:   st.ItemCount,
+		FolderCount: st.FolderCount,
+		LastSync:    st.LastSync,
+	}, nil
+}
+
+func (h *vaultHandler) ListItems(_ context.Context, req *bitwardenv1.ListItemsRequest) (*bitwardenv1.ListItemsResponse, error) {
+	items, err := h.vault.ListItems(vault.ListItemsFilter{
+		FolderQuery:  req.FolderId,
+		Type:         req.Type,
+		FavoriteOnly: req.FavoriteOnly,
+		Search:       req.Search,
+	})
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.ListItemsResponse{Items: items}, nil
+}
+
+func (h *vaultHandler) GetItem(_ context.Context, req *bitwardenv1.GetItemRequest) (*bitwardenv1.GetItemResponse, error) {
+	item, err := h.vault.GetItem(req.Query)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.GetItemResponse{Item: item}, nil
+}
+
+func (h *vaultHandler) GetItemField(_ context.Context, req *bitwardenv1.GetItemFieldRequest) (*bitwardenv1.GetItemFieldResponse, error) {
+	res, err := h.vault.GetItemField(req.Query, req.Field)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.GetItemFieldResponse{
+		Value:                 res.Value,
+		TotpPeriod:            res.TOTPPeriod,
+		TotpRemainingSeconds:  res.TOTPRemainingSeconds,
+	}, nil
+}
+
+func (h *vaultHandler) ListFolders(_ context.Context, _ *bitwardenv1.ListFoldersRequest) (*bitwardenv1.ListFoldersResponse, error) {
+	folders, err := h.vault.ListFolders()
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.ListFoldersResponse{Folders: folders}, nil
+}
+
+func mapVaultError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if cerr, ok := errors.AsType[*connect.Error](err); ok {
+		return cerr
+	}
+	switch {
+	case errors.Is(err, vault.ErrLoggedOut):
+		return connect.NewError(connect.CodeUnauthenticated, err.Error())
+	case errors.Is(err, vault.ErrLocked), errors.Is(err, vault.ErrNoPRFUnlock), errors.Is(err, vault.ErrNoPasswordUnlock):
+		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	case errors.Is(err, vault.ErrItemNotFound), errors.Is(err, vault.ErrFieldNotFound), errors.Is(err, vault.ErrNoTOTP):
+		return connect.NewError(connect.CodeNotFound, err.Error())
+	case errors.Is(err, vault.ErrAmbiguousItem):
+		return connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	if apiErr, ok := errors.AsType[*bwapi.APIError](err); ok {
+		if apiErr.StatusCode == 401 {
+			return connect.NewError(connect.CodeUnauthenticated, apiErr.Error())
+		}
+		return connect.NewError(connect.CodeUnavailable, apiErr.Error())
+	}
+	return mapAuthError(err)
+}

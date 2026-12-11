@@ -1,0 +1,20 @@
+[Unit]
+Description=Hardened Bitwarden Vault Daemon (Connect-RPC v2 over Unix socket)
+After=pcscd.socket
+Wants=pcscd.socket
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/bitwarden-server serve --lock-timeout 15m
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

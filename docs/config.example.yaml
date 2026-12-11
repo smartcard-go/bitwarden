@@ -1,0 +1,21 @@
+# ~/.config/bitwarden/config.yaml
+# Secrets (passwords, PINs, tokens, API keys) are strictly forbidden here.
+
+# Shared settings
+socket: "" # defaults to $XDG_RUNTIME_DIR/bitwarden-server/bw.sock (Linux) or ~/Library/Caches/bitwarden-server/bw.sock (macOS)
+log-level: info
+log-format: text
+
+server:
+  region: us # or eu
+  # server-url: https://vault.example.com # self-hosted Bitwarden / Vaultwarden
+  lock-timeout: 15m
+  device-name: workstation
+  # allow-exe:
+  #   - /usr/local/bin/bitwarden-client
+
+client:
+  # email: user@example.com
+  transport: auto # auto, hid, or nfc
+  timeout: 30s
+  json: false

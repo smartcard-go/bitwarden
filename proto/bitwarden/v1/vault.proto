@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package bitwarden.v1;
+
+import "bitwarden/v1/types.proto";
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+
+service VaultService {
+  rpc Sync(SyncRequest) returns (SyncResponse);
+  rpc ListItems(ListItemsRequest) returns (ListItemsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetItem(GetItemRequest) returns (GetItemResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetItemField(GetItemFieldRequest) returns (GetItemFieldResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc ListFolders(ListFoldersRequest) returns (ListFoldersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message SyncRequest {
+  bool force = 1;
+}
+
+message SyncResponse {
+  int32 item_count = 1;
+  int32 folder_count = 2;
+  google.protobuf.Timestamp last_sync = 3;
+}
+
+message ListItemsRequest {
+  string folder_id = 1;
+  CipherType type = 2;
+  bool favorite_only = 3;
+  string search = 4;
+}
+
+message ListItemsResponse {
+  repeated ItemSummary items = 1;
+}
+
+message GetItemRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message GetItemResponse {
+  ItemDetail item = 1;
+}
+
+message GetItemFieldRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+  string field = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message GetItemFieldResponse {
+  string value = 1;
+  int32 totp_period = 2;
+  int32 totp_remaining_seconds = 3;
+}
+
+message ListFoldersRequest {}
+
+message ListFoldersResponse {
+  repeated Folder folders = 1;
+}

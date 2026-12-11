@@ -1,0 +1,263 @@
+// Package config loads shared non-secret configuration for bitwarden-server and
+// bitwarden-client using smartcard-go/clikit/config (non-global Viper) with strict
+// precedence: explicit flags > environment variables > config file > defaults.
+package config
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	clikitcfg "github.com/smartcard-go/clikit/config"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+
+	"github.com/smartcard-go/bitwarden/internal/ipc"
+	"github.com/smartcard-go/bitwarden/internal/state"
+)
+
+const (
+	AppName   = "bitwarden"
+	EnvPrefix = "BITWARDEN"
+)
+
+// ForbiddenSecretKeys lists configuration keys rejected if present in config.yaml
+// so plaintext credentials, PINs, and tokens are never stored on disk.
+var ForbiddenSecretKeys = buildForbiddenKeys()
+
+func buildForbiddenKeys() []string {
+	extra := []string{
+		"password",
+		"master_password",
+		"master-password",
+		"master_key",
+		"master-key",
+		"user_key",
+		"user-key",
+		"access_token",
+		"access-token",
+		"refresh_token",
+		"refresh-token",
+		"client_secret",
+		"client-secret",
+		"api_key",
+		"api-key",
+		"fido_pin",
+		"fido-pin",
+		"fido2_pin",
+		"fido2-pin",
+		"session_key",
+		"session-key",
+		"passphrase",
+		"totp_secret",
+		"totp-secret",
+		"prf_key",
+		"prf-key",
+	}
+	base := slices.Concat(clikitcfg.DefaultForbiddenSecretKeys, extra)
+	var out []string
+	out = append(out, base...)
+	for _, k := range base {
+		out = append(out, "server."+k, "client."+k)
+	}
+	return out
+}
+
+// CommonConfig holds settings shared across server and client.
+type CommonConfig struct {
+	ConfigUsed string
+	Socket     string
+	LogLevel   string
+	LogFormat  string
+}
+
+// ServerConfig holds resolved configuration for bitwarden-server.
+type ServerConfig struct {
+	CommonConfig
+	ServerURL     string
+	Region        string
+	LockTimeout   time.Duration
+	DeviceName    string
+	AllowExes     []string
+	StateDir      string
+	FidoTransport string
+	FidoDevice    string
+}
+
+// ClientConfig holds resolved configuration for bitwarden-client.
+type ClientConfig struct {
+	CommonConfig
+	Email         string
+	ServerURL     string
+	Region        string
+	FidoTransport string
+	FidoDevice    string
+	Timeout       time.Duration
+	JSON          bool
+}
+
+// LoadServer resolves ServerConfig from cmd flags, BITWARDEN_* env vars, config file, and defaults.
+func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
+	if configFile == "" && cmd != nil && !cmd.Flags().Changed("config") {
+		configFile = os.Getenv("BITWARDEN_CONFIG")
+	}
+	defaults := map[string]any{
+		"socket":         ipc.DefaultSocketPath(),
+		"log-level":      "info",
+		"log-format":     "text",
+		"region":         "us",
+		"lock-timeout":   "15m",
+		"state-dir":      state.DefaultStateDir(),
+		"fido-transport": "auto",
+	}
+	v, used, err := clikitcfg.Load(cmd, clikitcfg.Options{
+		AppName:       AppName,
+		EnvPrefix:     EnvPrefix,
+		ConfigFile:    configFile,
+		Defaults:      defaults,
+		ForbiddenKeys: ForbiddenSecretKeys,
+	})
+	if err != nil {
+		return ServerConfig{}, err
+	}
+
+	cfg := ServerConfig{
+		CommonConfig: CommonConfig{
+			ConfigUsed: used,
+			Socket:     resolveString(v, cmd, "socket", "server.socket", "socket"),
+			LogLevel:   resolveString(v, cmd, "log-level", "server.log-level", "log-level"),
+			LogFormat:  resolveString(v, cmd, "log-format", "server.log-format", "log-format"),
+		},
+		ServerURL:     resolveString(v, cmd, "server-url", "server.server-url", "server-url"),
+		Region:        resolveString(v, cmd, "region", "server.region", "region"),
+		LockTimeout:   resolveDuration(v, cmd, "lock-timeout", 15*time.Minute, "server.lock-timeout", "lock-timeout"),
+		DeviceName:    resolveString(v, cmd, "device-name", "server.device-name", "device-name"),
+		AllowExes:     resolveStringSlice(v, cmd, "allow-exe", "server.allow-exe", "allow-exe"),
+		StateDir:      resolveString(v, cmd, "state-dir", "server.state-dir", "state-dir"),
+		FidoTransport: resolveString(v, cmd, "fido-transport", "server.fido-transport", "fido-transport"),
+		FidoDevice:    resolveString(v, cmd, "fido-device", "server.fido-device", "fido-device"),
+	}
+	return cfg, nil
+}
+
+// LoadClient resolves ClientConfig from cmd flags, BITWARDEN_* env vars, config file, and defaults.
+func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
+	if configFile == "" && cmd != nil && !cmd.Flags().Changed("config") {
+		configFile = os.Getenv("BITWARDEN_CONFIG")
+	}
+	defaults := map[string]any{
+		"socket":     ipc.DefaultSocketPath(),
+		"log-level":  "warn",
+		"log-format": "text",
+		"transport":  "auto",
+		"timeout":    "30s",
+	}
+	v, used, err := clikitcfg.Load(cmd, clikitcfg.Options{
+		AppName:       AppName,
+		EnvPrefix:     EnvPrefix,
+		ConfigFile:    configFile,
+		Defaults:      defaults,
+		ForbiddenKeys: ForbiddenSecretKeys,
+	})
+	if err != nil {
+		return ClientConfig{}, err
+	}
+
+	cfg := ClientConfig{
+		CommonConfig: CommonConfig{
+			ConfigUsed: used,
+			Socket:     resolveString(v, cmd, "socket", "client.socket", "socket"),
+			LogLevel:   resolveString(v, cmd, "log-level", "client.log-level", "log-level"),
+			LogFormat:  resolveString(v, cmd, "log-format", "client.log-format", "log-format"),
+		},
+		Email:         resolveString(v, cmd, "email", "client.email", "email"),
+		ServerURL:     resolveString(v, cmd, "server-url", "client.server-url", "server.server-url", "server-url"),
+		Region:        resolveString(v, cmd, "region", "client.region", "server.region", "region"),
+		FidoTransport: resolveString(v, cmd, "transport", "client.transport", "client.fido-transport", "transport"),
+		FidoDevice:    resolveString(v, cmd, "device", "client.device", "client.fido-device", "device"),
+		Timeout:       resolveDuration(v, cmd, "timeout", 30*time.Second, "client.timeout", "timeout"),
+		JSON:          resolveBool(v, cmd, "json", "client.json", "json"),
+	}
+	return cfg, nil
+}
+
+func resolveString(v *viper.Viper, cmd *cobra.Command, flagKey string, yamlKeys ...string) string {
+	if cmd != nil && cmd.Flags().Changed(flagKey) {
+		return v.GetString(flagKey)
+	}
+	if val, ok := lookupEnv(flagKey); ok {
+		return val
+	}
+	for _, k := range yamlKeys {
+		if v.InConfig(k) {
+			return v.GetString(k)
+		}
+	}
+	return v.GetString(flagKey)
+}
+
+func resolveBool(v *viper.Viper, cmd *cobra.Command, flagKey string, yamlKeys ...string) bool {
+	if cmd != nil && cmd.Flags().Changed(flagKey) {
+		return v.GetBool(flagKey)
+	}
+	if _, ok := lookupEnv(flagKey); ok {
+		return v.GetBool(flagKey)
+	}
+	for _, k := range yamlKeys {
+		if v.InConfig(k) {
+			return v.GetBool(k)
+		}
+	}
+	return v.GetBool(flagKey)
+}
+
+func resolveDuration(v *viper.Viper, cmd *cobra.Command, flagKey string, fallback time.Duration, yamlKeys ...string) time.Duration {
+	if cmd != nil && cmd.Flags().Changed(flagKey) {
+		if d := v.GetDuration(flagKey); d >= 0 {
+			return d
+		}
+	}
+	if _, ok := lookupEnv(flagKey); ok {
+		return v.GetDuration(flagKey)
+	}
+	for _, k := range yamlKeys {
+		if v.InConfig(k) {
+			return v.GetDuration(k)
+		}
+	}
+	if d := v.GetDuration(flagKey); d > 0 {
+		return d
+	}
+	return fallback
+}
+
+func resolveStringSlice(v *viper.Viper, cmd *cobra.Command, flagKey string, yamlKeys ...string) []string {
+	if cmd != nil && cmd.Flags().Changed(flagKey) {
+		return v.GetStringSlice(flagKey)
+	}
+	if raw, ok := lookupEnv(flagKey); ok {
+		if strings.TrimSpace(raw) == "" {
+			return nil
+		}
+		parts := strings.Split(raw, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if t := strings.TrimSpace(p); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	for _, k := range yamlKeys {
+		if v.InConfig(k) {
+			return v.GetStringSlice(k)
+		}
+	}
+	return v.GetStringSlice(flagKey)
+}
+
+func lookupEnv(flagKey string) (string, bool) {
+	envKey := EnvPrefix + "_" + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(flagKey))
+	return os.LookupEnv(envKey)
+}

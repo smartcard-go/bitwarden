@@ -1,0 +1,146 @@
+syntax = "proto3";
+
+package bitwarden.v1;
+
+import "google/protobuf/timestamp.proto";
+
+enum AuthState {
+  AUTH_STATE_UNSPECIFIED = 0;
+  AUTH_STATE_LOGGED_OUT = 1;
+  AUTH_STATE_LOCKED = 2;
+  AUTH_STATE_UNLOCKED = 3;
+}
+
+enum AuthMethod {
+  AUTH_METHOD_UNSPECIFIED = 0;
+  AUTH_METHOD_PASSWORD = 1;
+  AUTH_METHOD_FIDO_PRF = 2;
+}
+
+enum TwoFactorProvider {
+  TWO_FACTOR_PROVIDER_UNSPECIFIED = 0;
+  TWO_FACTOR_PROVIDER_AUTHENTICATOR = 1;
+  TWO_FACTOR_PROVIDER_EMAIL = 2;
+  TWO_FACTOR_PROVIDER_WEBAUTHN = 3;
+  TWO_FACTOR_PROVIDER_NEW_DEVICE_OTP = 4;
+}
+
+enum CipherType {
+  CIPHER_TYPE_UNSPECIFIED = 0;
+  CIPHER_TYPE_LOGIN = 1;
+  CIPHER_TYPE_SECURE_NOTE = 2;
+  CIPHER_TYPE_CARD = 3;
+  CIPHER_TYPE_IDENTITY = 4;
+}
+
+message PeerInfo {
+  uint32 uid = 1;
+  uint32 gid = 2;
+  int32 pid = 3;
+  string comm = 4;
+  string exe = 5;
+}
+
+message FidoDevice {
+  int32 index = 1;
+  string transport = 2;
+  string path = 3;
+  string name = 4;
+  string manufacturer = 5;
+  string serial = 6;
+  bool supports_prf = 7;
+}
+
+message AuthStatus {
+  AuthState state = 1;
+  string email = 2;
+  string server_url = 3;
+  AuthMethod auth_method = 4;
+  google.protobuf.Timestamp last_sync = 5;
+  int32 item_count = 6;
+  int32 folder_count = 7;
+  google.protobuf.Timestamp lock_expires_at = 8;
+  int32 server_pid = 9;
+  PeerInfo caller = 10;
+}
+
+message ItemSummary {
+  string id = 1;
+  string name = 2;
+  CipherType type = 3;
+  string folder_id = 4;
+  string username = 5;
+  repeated string uris = 6;
+  bool favorite = 7;
+  bool has_totp = 8;
+  string organization_id = 9;
+  string revision_date = 10;
+}
+
+message LoginUri {
+  string uri = 1;
+  int32 match = 2;
+}
+
+message LoginData {
+  string username = 1;
+  string password = 2;
+  string totp = 3;
+  repeated LoginUri uris = 4;
+}
+
+message CardData {
+  string cardholder_name = 1;
+  string brand = 2;
+  string number = 3;
+  string exp_month = 4;
+  string exp_year = 5;
+  string code = 6;
+}
+
+message IdentityData {
+  string title = 1;
+  string first_name = 2;
+  string middle_name = 3;
+  string last_name = 4;
+  string username = 5;
+  string company = 6;
+  string email = 7;
+  string phone = 8;
+  string address1 = 9;
+  string address2 = 10;
+  string address3 = 11;
+  string city = 12;
+  string state = 13;
+  string postal_code = 14;
+  string country = 15;
+  string ssn = 16;
+  string passport_number = 17;
+  string license_number = 18;
+}
+
+message CustomField {
+  string name = 1;
+  string value = 2;
+  int32 type = 3;
+}
+
+message ItemDetail {
+  string id = 1;
+  string name = 2;
+  CipherType type = 3;
+  string folder_id = 4;
+  string organization_id = 5;
+  bool favorite = 6;
+  string notes = 7;
+  LoginData login = 8;
+  CardData card = 9;
+  IdentityData identity = 10;
+  repeated CustomField fields = 11;
+  string revision_date = 12;
+}
+
+message Folder {
+  string id = 1;
+  string name = 2;
+}

@@ -161,7 +161,7 @@ func newMockBitwarden(t *testing.T, withCTAP bool) *mockBitwardenFixture {
 			"token": "webauthn-state-token",
 			"options": map[string]any{
 				"challenge":        base64.RawURLEncoding.EncodeToString([]byte("login-challenge-1")),
-				"rpId":             "mock.bitwarden.test",
+				"rpId":             "127.0.0.1",
 				"userVerification": "required",
 				"allowCredentials": []map[string]any{{
 					"type": "public-key",
@@ -207,7 +207,7 @@ func newMockBitwarden(t *testing.T, withCTAP bool) *mockBitwardenFixture {
 							"TwoFactorProviders2": map[string]any{
 								"7": map[string]any{
 									"challenge":        base64.RawURLEncoding.EncodeToString([]byte("2fa-challenge-xyz")),
-									"rpId":             "mock.bitwarden.test",
+									"rpId":             "127.0.0.1",
 									"userVerification": "preferred",
 									"allowCredentials": []map[string]any{{
 										"type": "public-key",
@@ -392,14 +392,14 @@ func newMockBitwarden(t *testing.T, withCTAP bool) *mockBitwardenFixture {
 		if err := c.SetPIN(ctx, bytes.Clone(f.fidoPIN)); err != nil {
 			t.Fatal(err)
 		}
-		tok, err := c.GetPINToken(ctx, bytes.Clone(f.fidoPIN), ctap.PermMakeCredential|ctap.PermGetAssertion, "mock.bitwarden.test")
+		tok, err := c.GetPINToken(ctx, bytes.Clone(f.fidoPIN), ctap.PermMakeCredential|ctap.PermGetAssertion, "127.0.0.1")
 		if err != nil {
 			t.Fatal(err)
 		}
 		cdh := sha256.Sum256([]byte("register"))
 		mc, err := c.MakeCredential(ctx, ctap.MakeCredentialRequest{
 			ClientDataHash: cdh[:],
-			RP:             ctap.RelyingParty{ID: "mock.bitwarden.test", Name: "Mock Bitwarden"},
+			RP:             ctap.RelyingParty{ID: "127.0.0.1", Name: "Mock Bitwarden"},
 			User:           ctap.UserEntity{ID: []byte("uid-1"), Name: f.email, DisplayName: "Alice"},
 			Options:        map[string]bool{"rk": true},
 			Extensions:     map[string]any{"hmac-secret": true},
@@ -414,7 +414,7 @@ func newMockBitwarden(t *testing.T, withCTAP bool) *mockBitwardenFixture {
 		// Obtain deterministic PRF output for this credential + Bitwarden salt to wrap the server's PRF option.
 		salt1 := fido.PRFSaltForBitwarden()
 		asserts, err := c.GetAssertion(ctx, ctap.GetAssertionRequest{
-			RPID:           "mock.bitwarden.test",
+			RPID:           "127.0.0.1",
 			ClientDataHash: cdh[:],
 			PinToken:       tok,
 			HMACSecret:     &ctap.HMACSecretInput{Salt1: salt1[:]},

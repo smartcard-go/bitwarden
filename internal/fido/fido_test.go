@@ -197,4 +197,15 @@ func TestDiscoverAndAssertWebAuthnPRFOverHIDAndNFC(t *testing.T) {
 	if len(res2FA.PRFOutput) != 0 || res2FA.TwoFactorPayload.Response.Signature == "" {
 		t.Fatalf("unexpected 2FA payload: %+v", res2FA)
 	}
+
+	// 4) Strict origin <-> RPID validation must reject mismatched RPID/origin pairs.
+	if _, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{
+		DeviceSelector:  "Virtual YubiKey USB",
+		Transport:       "hid",
+		ChallengeB64URL: base64.RawURLEncoding.EncodeToString([]byte("bad-origin-chal")),
+		RPID:            "vault.example.test",
+		Origin:          "https://evil.example.org",
+	}, nil); err == nil {
+		t.Fatal("expected origin/RPID mismatch error, got nil")
+	}
 }

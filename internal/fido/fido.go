@@ -1,7 +1,6 @@
-// Package fido integrates github.com/smartcard-go/ctap to discover USB HID
-// and PC/SC NFC FIDO2 authenticators and execute WebAuthn assertions with the
-// Level 3 PRF (hmac-secret) extension for Bitwarden passwordless login/unlock
-// and WebAuthn 2FA.
+// Package fido adapts github.com/smartcard-go/webauthn (backed by
+// github.com/smartcard-go/ctap) for Bitwarden passwordless FIDO2 PRF
+// login/unlock and WebAuthn 2FA.
 package fido
 
 import (
@@ -9,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -17,18 +15,18 @@ import (
 	"sync"
 
 	"github.com/smartcard-go/ctap"
+	"github.com/smartcard-go/webauthn"
 
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
-	"github.com/smartcard-go/bitwarden/internal/memsec"
 )
 
 const bitwardenPRFSaltInput = "passwordless-login"
 
 var (
 	// ErrNoDevices indicates no FIDO authenticators were discovered.
-	ErrNoDevices = errors.New("fido: no FIDO authenticators found")
+	ErrNoDevices = webauthn.ErrNoDevices
 	// ErrPRFUnsupported indicates the selected authenticator lacks hmac-secret support.
-	ErrPRFUnsupported = errors.New("fido: authenticator does not support hmac-secret (PRF)")
+	ErrPRFUnsupported = webauthn.ErrPRFUnsupported
 	// ErrPRFMissing indicates the authenticator did not return an hmac-secret output.
 	ErrPRFMissing = errors.New("fido: authenticator omitted hmac-secret PRF output")
 )
@@ -50,7 +48,7 @@ type PromptCallbacks interface {
 	NotifyInfo(ctx context.Context, message string) error
 }
 
-// AssertOptions configures a FIDO2 GetAssertion request.
+// AssertOptions configures a WebAuthn authentication request.
 type AssertOptions struct {
 	DeviceSelector        string
 	Transport             string
@@ -73,17 +71,20 @@ type AssertionResult struct {
 	PRFOutput        []byte
 }
 
+// BitwardenPRFInput returns the 32-byte WebAuthn PRF input used by Bitwarden
+// passwordless login: SHA-256("passwordless-login").
+func BitwardenPRFInput() []byte {
+	sum := sha256.Sum256([]byte(bitwardenPRFSaltInput))
+	return sum[:]
+}
+
 // PRFSaltForBitwarden computes the 32-byte CTAP2 hmac-secret Salt1 matching
 // Bitwarden's "passwordless-login" PRF input mapped per WebAuthn Level 3 §10.1.4:
 //
 //	bwInput  = SHA-256("passwordless-login")
 //	ctapSalt = SHA-256("WebAuthn PRF\x00" || bwInput)
 func PRFSaltForBitwarden() [32]byte {
-	bwInput := sha256.Sum256([]byte(bitwardenPRFSaltInput))
-	buf := make([]byte, 0, len("WebAuthn PRF\x00")+len(bwInput))
-	buf = append(buf, "WebAuthn PRF\x00"...)
-	buf = append(buf, bwInput[:]...)
-	return sha256.Sum256(buf)
+	return webauthn.DerivePRFSalt(BitwardenPRFInput())
 }
 
 // ParseTransport parses a transport string ("auto", "hid", "nfc").
@@ -106,20 +107,17 @@ func Discover(ctx context.Context, transport string) ([]DeviceInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	descs, err := ctap.Discover(ctx, ctap.DiscoverOptions{Transport: kind})
+	devs, err := webauthn.New(webauthn.WithTransport(kind)).Discover(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("fido: discover devices: %w", err)
 	}
-	out := make([]DeviceInfo, 0, len(descs))
-	for _, d := range descs {
-		di := DeviceInfo{Descriptor: d}
-		if client, openErr := ctap.OpenDescriptor(ctx, d); openErr == nil {
-			if info, infoErr := client.GetInfo(ctx); infoErr == nil {
-				di.SupportsPRF = info.SupportsExtension("hmac-secret")
-				di.HasPIN = info.Options["clientPin"]
-				di.HasUV = info.Options["uv"]
-			}
-			_ = client.Close()
+	out := make([]DeviceInfo, 0, len(devs))
+	for _, d := range devs {
+		di := DeviceInfo{Descriptor: d.Descriptor}
+		if d.Info != nil {
+			di.SupportsPRF = d.Info.SupportsExtension("hmac-secret")
+			di.HasPIN = d.Info.Options["clientPin"]
+			di.HasUV = d.Info.Options["uv"]
 		}
 		out = append(out, di)
 	}
@@ -186,15 +184,8 @@ func SelectDevice(ctx context.Context, devices []DeviceInfo, selector string, cb
 	}
 }
 
-type webAuthnClientData struct {
-	Type        string `json:"type"`
-	Challenge   string `json:"challenge"`
-	Origin      string `json:"origin"`
-	CrossOrigin bool   `json:"crossOrigin"`
-}
-
-// AssertWebAuthn performs CTAP2 GetAssertion against a hardware/virtual FIDO
-// authenticator, optionally evaluating WebAuthn PRF via CTAP2 hmac-secret.
+// AssertWebAuthn performs a WebAuthn GetAssertion via smartcard-go/webauthn,
+// optionally evaluating WebAuthn Level 3 PRF for Bitwarden vault decryption.
 func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks) (*AssertionResult, error) {
 	if opts.ChallengeB64URL == "" {
 		return nil, errors.New("fido: challenge must not be empty")
@@ -206,6 +197,15 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 		return nil, errors.New("fido: origin must not be empty")
 	}
 
+	challengeBytes, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(opts.ChallengeB64URL, "="))
+	if err != nil {
+		return nil, fmt.Errorf("fido: decode challenge: %w", err)
+	}
+	allowList, err := decodeAllowList(opts.AllowCredentials)
+	if err != nil {
+		return nil, err
+	}
+
 	devices, err := Discover(ctx, opts.Transport)
 	if err != nil {
 		return nil, err
@@ -215,132 +215,137 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 		return nil, err
 	}
 
+	var attempts int
 	var touchOnce sync.Once
-	hidOpt := ctap.WithKeepAlive(func(status ctap.KeepAliveStatus) {
-		if status == ctap.KeepAliveUPNeeded && cb != nil {
-			touchOnce.Do(func() {
-				_ = cb.NotifyTouch(ctx, fmt.Sprintf("Touch your security key (%s)...", desc.Name))
-			})
-		}
-	})
+	prefID := strings.TrimRight(opts.PreferredCredentialID, "=")
 
-	client, err := ctap.OpenDescriptor(ctx, desc, hidOpt)
-	if err != nil {
-		return nil, fmt.Errorf("fido: open %s: %w", desc.Name, err)
+	clientOpts := []webauthn.ClientOption{
+		webauthn.WithTransport(desc.Transport),
+		webauthn.WithInteraction(&webauthn.Callbacks{
+			OnSelectDevice: func(_ context.Context, devs []webauthn.DeviceInfo) (webauthn.DeviceInfo, error) {
+				if len(devs) == 0 {
+					return webauthn.DeviceInfo{}, ErrNoDevices
+				}
+				for _, d := range devs {
+					if (desc.Path != "" && d.Path == desc.Path) || (desc.Path == "" && d.Name == desc.Name) {
+						return d, nil
+					}
+				}
+				return devs[0], nil
+			},
+			OnPromptPIN: func(ctx context.Context, info webauthn.PINPromptInfo) ([]byte, error) {
+				if cb == nil {
+					return nil, errors.New("fido: authenticator requires PIN but no prompt callback is configured")
+				}
+				attempts++
+				if info.LastAttemptFail {
+					if attempts > 3 || (info.Retries >= 0 && info.Retries <= 2) {
+						return nil, errors.New("fido: too many incorrect PIN attempts")
+					}
+					_ = cb.NotifyInfo(ctx, "Incorrect FIDO PIN, try again.")
+				}
+				pin, perr := cb.RequestPIN(ctx, info.Retries)
+				if perr != nil {
+					return nil, perr
+				}
+				if len(pin) == 0 {
+					return nil, errors.New("fido: PIN entry canceled")
+				}
+				return pin, nil
+			},
+			OnTouch: func(ctx context.Context, dev webauthn.DeviceInfo) {
+				if cb == nil {
+					return
+				}
+				name := dev.Name
+				if name == "" {
+					name = desc.Name
+				}
+				touchOnce.Do(func() {
+					_ = cb.NotifyTouch(ctx, fmt.Sprintf("Touch your security key (%s) to confirm...", name))
+				})
+			},
+			OnSelectCredential: func(_ context.Context, candidates []webauthn.CredentialCandidate) (webauthn.CredentialCandidate, error) {
+				if len(candidates) == 0 {
+					return webauthn.CredentialCandidate{}, webauthn.ErrNoCredentials
+				}
+				if prefID != "" {
+					for _, cand := range candidates {
+						if cand.ID.String() == prefID {
+							return cand, nil
+						}
+					}
+				}
+				return candidates[0], nil
+			},
+		}),
 	}
-	defer func() { _ = client.Close() }()
+	if desc.Path != "" {
+		clientOpts = append(clientOpts, webauthn.WithDeviceSelector(desc.Path))
+	}
 
-	info, err := client.GetInfo(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("fido: getInfo on %s: %w", desc.Name, err)
-	}
-	if opts.WithPRF && !info.SupportsExtension("hmac-secret") {
-		return nil, fmt.Errorf("%w (%s)", ErrPRFUnsupported, desc.Name)
+	uv := opts.UserVerification
+	if opts.WithPRF && uv == "" {
+		uv = webauthn.UserVerificationRequired
 	}
 
-	allowList, err := decodeAllowList(opts.AllowCredentials)
-	if err != nil {
-		return nil, err
+	reqOpts := webauthn.RequestOptions{
+		Challenge:        webauthn.Base64URL(challengeBytes),
+		RPID:             opts.RPID,
+		AllowCredentials: allowList,
+		UserVerification: uv,
 	}
-
-	cd := webAuthnClientData{
-		Type:        "webauthn.get",
-		Challenge:   strings.TrimRight(opts.ChallengeB64URL, "="),
-		Origin:      opts.Origin,
-		CrossOrigin: false,
-	}
-	clientDataJSON, err := json.Marshal(cd)
-	if err != nil {
-		return nil, fmt.Errorf("fido: marshal clientDataJSON: %w", err)
-	}
-	cdHash := sha256.Sum256(clientDataJSON)
-
-	pinToken, err := acquirePinOrUVToken(ctx, client, info, opts, cb)
-	if err != nil {
-		return nil, err
-	}
-	if pinToken != nil {
-		defer pinToken.Clear()
-	}
-
-	var hmacIn *ctap.HMACSecretInput
 	if opts.WithPRF {
-		salt1 := PRFSaltForBitwarden()
-		hmacIn = &ctap.HMACSecretInput{Salt1: salt1[:]}
+		reqOpts.Extensions.PRF = &webauthn.PRFInputs{
+			Eval: &webauthn.PRFValues{
+				First: BitwardenPRFInput(),
+			},
+		}
 	}
 
-	if cb != nil {
-		touchOnce.Do(func() {
-			_ = cb.NotifyTouch(ctx, fmt.Sprintf("Touch your security key (%s) to confirm...", desc.Name))
-		})
-	}
-
-	assertions, err := client.GetAssertion(ctx, ctap.GetAssertionRequest{
-		RPID:           opts.RPID,
-		ClientDataHash: cdHash[:],
-		AllowList:      allowList,
-		Options:        map[string]bool{"up": true},
-		PinToken:       pinToken,
-		HMACSecret:     hmacIn,
-	})
+	webClient := webauthn.New(clientOpts...)
+	cred, err := webClient.Get(ctx, opts.Origin, reqOpts)
 	if err != nil {
-		return nil, fmt.Errorf("fido: getAssertion: %w", err)
+		return nil, err
 	}
-	if len(assertions) == 0 {
-		return nil, errors.New("fido: authenticator returned zero assertions")
-	}
-
-	selected := pickAssertion(assertions, opts.PreferredCredentialID)
-	// Clear any unused HMAC secrets immediately.
-	for i := range assertions {
-		if &assertions[i] != selected && assertions[i].HMACSecret != nil {
-			assertions[i].HMACSecret.Clear()
-		}
-	}
-
-	var credID []byte
-	if selected.Credential != nil && len(selected.Credential.ID) > 0 {
-		credID = selected.Credential.ID
-	} else if len(allowList) == 1 {
-		credID = allowList[0].ID
-	}
-	if len(credID) == 0 {
-		if selected.HMACSecret != nil {
-			selected.HMACSecret.Clear()
-		}
-		return nil, errors.New("fido: assertion missing credential ID")
-	}
+	defer cred.Clear()
 
 	var prfOut []byte
 	if opts.WithPRF {
-		if selected.HMACSecret == nil || len(selected.HMACSecret.Output1) != 32 {
-			if selected.HMACSecret != nil {
-				selected.HMACSecret.Clear()
-			}
+		prf := cred.ClientExtensionResults.PRF
+		if prf == nil || prf.Results == nil || len(prf.Results.First) != 32 {
 			return nil, ErrPRFMissing
 		}
-		prfOut = bytes.Clone(selected.HMACSecret.Output1)
-		selected.HMACSecret.Clear()
-	} else if selected.HMACSecret != nil {
-		selected.HMACSecret.Clear()
+		prfOut = bytes.Clone(prf.Results.First)
 	}
 
-	credIDB64 := base64.RawURLEncoding.EncodeToString(credID)
-	authDataB64 := base64.RawURLEncoding.EncodeToString(selected.AuthData)
-	sigB64 := base64.RawURLEncoding.EncodeToString(selected.Signature)
-	clientDataB64 := base64.RawURLEncoding.EncodeToString(clientDataJSON)
-	var userHandleB64 string
-	if selected.User != nil && len(selected.User.ID) > 0 {
-		userHandleB64 = base64.RawURLEncoding.EncodeToString(selected.User.ID)
+	rpCred := cred.ForRelyingParty()
+	if rpCred == nil || rpCred.ID == "" {
+		return nil, errors.New("fido: assertion missing credential ID")
 	}
+
+	credIDB64 := rpCred.ID
+	rawIDB64 := rpCred.RawID.String()
+	if rawIDB64 == "" {
+		rawIDB64 = credIDB64
+	}
+	credType := rpCred.Type
+	if credType == "" {
+		credType = webauthn.CredentialTypePublicKey
+	}
+
+	authDataB64 := rpCred.Response.AuthenticatorData.String()
+	sigB64 := rpCred.Response.Signature.String()
+	clientDataB64 := rpCred.Response.ClientDataJSON.String()
+	userHandleB64 := rpCred.Response.UserHandle.String()
 
 	return &AssertionResult{
 		CredentialIDB64: credIDB64,
 		PRFOutput:       prfOut,
 		LoginPayload: bwapi.WebAuthnLoginAssertionPayload{
 			ID:         credIDB64,
-			RawID:      credIDB64,
-			Type:       "public-key",
+			RawID:      rawIDB64,
+			Type:       credType,
 			Extensions: map[string]any{},
 			Response: bwapi.WebAuthnLoginAssertionData{
 				AuthenticatorData: authDataB64,
@@ -351,8 +356,8 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 		},
 		TwoFactorPayload: bwapi.WebAuthnTwoFactorPayload{
 			ID:         credIDB64,
-			RawID:      credIDB64,
-			Type:       "public-key",
+			RawID:      rawIDB64,
+			Type:       credType,
 			Extensions: map[string]any{},
 			Response: bwapi.WebAuthnTwoFactorData{
 				AuthenticatorData: authDataB64,
@@ -363,81 +368,11 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 	}, nil
 }
 
-func acquirePinOrUVToken(ctx context.Context, client *ctap.Client, info *ctap.AuthenticatorInfo, opts AssertOptions, cb PromptCallbacks) (*ctap.PINToken, error) {
-	uvMode := strings.ToLower(strings.TrimSpace(opts.UserVerification))
-	needUV := opts.WithPRF || uvMode == "required"
-	preferUV := uvMode == "" || uvMode == "preferred"
-
-	if !needUV && !preferUV {
-		return nil, nil
-	}
-
-	hasUV := info.Options["uv"]
-	hasPIN := info.Options["clientPin"]
-
-	if hasUV && !hasPIN {
-		if cb != nil {
-			_ = cb.NotifyTouch(ctx, "Verify user presence/biometrics on your security key...")
-		}
-		tok, err := client.GetUVToken(ctx, ctap.PermGetAssertion, opts.RPID)
-		if err == nil {
-			return tok, nil
-		}
-		if !hasPIN {
-			return nil, fmt.Errorf("fido: built-in user verification failed: %w", err)
-		}
-	}
-
-	if hasPIN {
-		if cb == nil {
-			return nil, errors.New("fido: authenticator requires PIN but no prompt callback is configured")
-		}
-		const maxAttempts = 3
-		for attempt := 0; attempt < maxAttempts; attempt++ {
-			retries, _, rerr := client.GetPINRetries(ctx)
-			if rerr != nil {
-				retries = -1
-			}
-			pin, err := cb.RequestPIN(ctx, retries)
-			if err != nil {
-				return nil, err
-			}
-			if len(pin) == 0 {
-				return nil, errors.New("fido: PIN entry canceled")
-			}
-			tok, err := client.GetPINToken(ctx, pin, ctap.PermGetAssertion, opts.RPID)
-			memsec.WipeBytes(pin)
-			if err == nil {
-				return tok, nil
-			}
-			var se ctap.StatusError
-			if errors.As(err, &se) {
-				switch byte(se) {
-				case ctap.StatusPINInvalid:
-					if attempt+1 < maxAttempts && (retries < 0 || retries > 2) {
-						_ = cb.NotifyInfo(ctx, "Incorrect FIDO PIN, try again.")
-						continue
-					}
-					return nil, fmt.Errorf("fido: invalid PIN (%w)", err)
-				case ctap.StatusPINBlocked, ctap.StatusPINAuthBlocked:
-					return nil, fmt.Errorf("fido: PIN blocked (%w)", err)
-				}
-			}
-			return nil, fmt.Errorf("fido: get PIN token: %w", err)
-		}
-	}
-
-	if needUV {
-		return nil, errors.New("fido: user verification is required, but authenticator has neither PIN nor UV configured")
-	}
-	return nil, nil
-}
-
-func decodeAllowList(raw []bwapi.PublicKeyCredentialDescriptor) ([]ctap.CredentialDescriptor, error) {
+func decodeAllowList(raw []bwapi.PublicKeyCredentialDescriptor) ([]webauthn.CredentialDescriptor, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	out := make([]ctap.CredentialDescriptor, 0, len(raw))
+	out := make([]webauthn.CredentialDescriptor, 0, len(raw))
 	for _, c := range raw {
 		idBytes, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(c.ID, "="))
 		if err != nil {
@@ -445,26 +380,13 @@ func decodeAllowList(raw []bwapi.PublicKeyCredentialDescriptor) ([]ctap.Credenti
 		}
 		typ := c.Type
 		if typ == "" {
-			typ = "public-key"
+			typ = webauthn.CredentialTypePublicKey
 		}
-		out = append(out, ctap.CredentialDescriptor{
+		out = append(out, webauthn.CredentialDescriptor{
 			Type:       typ,
-			ID:         idBytes,
-			Transports: c.Transports,
+			ID:         webauthn.Base64URL(idBytes),
+			Transports: append([]string(nil), c.Transports...),
 		})
 	}
 	return out, nil
-}
-
-func pickAssertion(assertions []ctap.Assertion, preferredCredB64 string) *ctap.Assertion {
-	if preferredCredB64 != "" {
-		if want, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(preferredCredB64, "=")); err == nil {
-			for i := range assertions {
-				if assertions[i].Credential != nil && bytes.Equal(assertions[i].Credential.ID, want) {
-					return &assertions[i]
-				}
-			}
-		}
-	}
-	return &assertions[0]
 }

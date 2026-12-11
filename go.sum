@@ -60,6 +60,8 @@ github.com/smartcard-go/iso7816 v0.0.4-0.20261210092442-802049ceaf3f h1:5esNKgT8
 github.com/smartcard-go/iso7816 v0.0.4-0.20261210092442-802049ceaf3f/go.mod h1:1fLVnxjbWLQbUddTH3w9KPAM4j/bzXnZltJI2oSmoqI=
 github.com/smartcard-go/pcsc v0.0.3-0.20261210092439-16830a802d00 h1:VOnza4ASpPNfzPrFfrPqSZNX4CZV7+czj3+wrnxiID8=
 github.com/smartcard-go/pcsc v0.0.3-0.20261210092439-16830a802d00/go.mod h1:i0AG/JCec+//8JNkVomdWfhFrgJtgR4eA8pD/dgooo8=
+github.com/smartcard-go/webauthn v0.1.1 h1:qCikj5merVvB4wavgDD1O+RPLYfaZOk1DnbXPQ3cYvE=
+github.com/smartcard-go/webauthn v0.1.1/go.mod h1:S7gKapCLnDW/KrA1xA6VP9KqsYv/b3nEMJVRnmTC8Ss=
 github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8 h1:+jumHNA0Wrelhe64i8F6HNlS8pkoyMv5sreGx2Ry5Rw=
 github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8/go.mod h1:3n1Cwaq1E1/1lhQhtRK2ts/ZwZEhjcQeJQ1RuC6Q/8U=
 github.com/spf13/afero v1.15.0 h1:b/YBCLWAJdFWJTN9cLhiXXcD7mzKn9Dm86dNnfyQw1I=

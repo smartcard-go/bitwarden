@@ -72,11 +72,11 @@ func newTestCLISetup(t *testing.T) (func(args ...string) (string, string, error)
 	devs, _ := ctap.Discover(t.Context(), ctap.DiscoverOptions{Transport: ctap.TransportHID})
 	c, _ := ctap.OpenDescriptor(t.Context(), devs[0])
 	_ = c.SetPIN(t.Context(), bytes.Clone(pin))
-	tok, _ := c.GetPINToken(t.Context(), bytes.Clone(pin), ctap.PermMakeCredential|ctap.PermGetAssertion, "cli.bitwarden.test")
+	tok, _ := c.GetPINToken(t.Context(), bytes.Clone(pin), ctap.PermMakeCredential|ctap.PermGetAssertion, "127.0.0.1")
 	cdh := sha256.Sum256([]byte("cli-reg"))
 	mc, _ := c.MakeCredential(t.Context(), ctap.MakeCredentialRequest{
 		ClientDataHash: cdh[:],
-		RP:             ctap.RelyingParty{ID: "cli.bitwarden.test", Name: "CLI"},
+		RP:             ctap.RelyingParty{ID: "127.0.0.1", Name: "CLI"},
 		User:           ctap.UserEntity{ID: []byte("u1"), Name: email},
 		Options:        map[string]bool{"rk": true},
 		Extensions:     map[string]any{"hmac-secret": true},
@@ -87,7 +87,7 @@ func newTestCLISetup(t *testing.T) (func(args ...string) (string, string, error)
 
 	salt1 := fido.PRFSaltForBitwarden()
 	asserts, _ := c.GetAssertion(t.Context(), ctap.GetAssertionRequest{
-		RPID:           "cli.bitwarden.test",
+		RPID:           "127.0.0.1",
 		ClientDataHash: cdh[:],
 		PinToken:       tok,
 		HMACSecret:     &ctap.HMACSecretInput{Salt1: salt1[:]},
@@ -112,7 +112,7 @@ func newTestCLISetup(t *testing.T) (func(args ...string) (string, string, error)
 			"token": "tok",
 			"options": map[string]any{
 				"challenge":        base64.RawURLEncoding.EncodeToString([]byte("cli-chal")),
-				"rpId":             "cli.bitwarden.test",
+				"rpId":             "127.0.0.1",
 				"userVerification": "required",
 				"allowCredentials": []map[string]any{{"type": "public-key", "id": credIDB64}},
 			},

@@ -1,10 +1,10 @@
 # smartcard-go/bitwarden
 
-Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic **Go 1.27**, built around **Connect-RPC v2** (`connectrpc.com/connect/v2`) + **Buf v2** + **Protovalidate** over hardened **Unix domain sockets**, **`memguard`** enclave memory protection, and **`smartcard-go/ctap`** for FIDO2 WebAuthn **PRF (`hmac-secret`)** passwordless authentication and WebAuthn 2FA.
+Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic **Go 1.27**, built around **Connect-RPC v2** (`connectrpc.com/connect/v2`) + **Buf v2** + **Protovalidate** over hardened **Unix domain sockets**, **`memguard`** enclave memory protection, and **`smartcard-go/webauthn`** (backed by **`smartcard-go/ctap`**) for FIDO2 WebAuthn **PRF (`hmac-secret`)** passwordless authentication and WebAuthn 2FA.
 
 ## Architecture
 
-- **`bitwarden-server`**: Long-running daemon holding Bitwarden OAuth tokens and account decryption keys sealed inside `memguard` enclaves (`memcall` locked/guarded memory), keeping vault items encrypted in RAM and decrypting strictly on demand. Owns USB HID and PC/SC NFC FIDO2 hardware access via `smartcard-go/ctap` so FIDO2 PRF secrets never leave the hardened daemon.
+- **`bitwarden-server`**: Long-running daemon holding Bitwarden OAuth tokens and account decryption keys sealed inside `memguard` enclaves (`memcall` locked/guarded memory), keeping vault items encrypted in RAM and decrypting strictly on demand. Owns USB HID and PC/SC NFC FIDO2 hardware access via `smartcard-go/webauthn` and `smartcard-go/ctap` so FIDO2 PRF secrets never leave the hardened daemon.
 - **`bitwarden-client`**: Stateless Cobra + Viper CLI (built on `smartcard-go/clikit`) communicating with `bitwarden-server` over an HTTP/2 (`h2c`) Unix domain socket. Prompts interactively for passwords, 2FA codes, FIDO2 PINs, and touch confirmations over bidirectional Connect-RPC v2 streams.
 
 ## Security Model

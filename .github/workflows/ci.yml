@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test & Vet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l internal cmd)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Run go vet
+        run: go vet ./...
+      - name: Run tests with race detector
+        run: go test -race -count=1 ./...
+      - name: Run tests with GOEXPERIMENT=runtimesecret
+        env:
+          GOEXPERIMENT: runtimesecret
+        run: go test -race -count=1 ./...
+
+  build:
+    name: Cross-build (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            goexperiment: runtimesecret
+          - goos: linux
+            goarch: arm64
+            goexperiment: runtimesecret
+          - goos: darwin
+            goarch: amd64
+            goexperiment: ""
+          - goos: darwin
+            goarch: arm64
+            goexperiment: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build server & client
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOEXPERIMENT: ${{ matrix.goexperiment }}
+        run: go build -trimpath ./cmd/bitwarden-server ./cmd/bitwarden-client
+
+  proto:
+    name: Buf Lint & Codegen Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: bufbuild/buf-setup-action@v1
+      - name: Install protoc plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go
+          go install connectrpc.com/connect/v2/cmd/protoc-gen-connect-go
+      - name: Lint and verify generated code is up to date
+        run: |
+          buf lint
+          buf generate
+          git diff --exit-code gen/

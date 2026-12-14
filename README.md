@@ -13,20 +13,21 @@ Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic *
    - Socket parent directory is enforced `0700` owned by the current UID; the socket itself is `0600`.
    - `http.Server.ConnContext` inspects `*net.UnixConn` via `SO_PEERCRED` (Linux) / `LOCAL_PEERCRED` + `LOCAL_PEERPID` (macOS).
    - Connect-RPC v2 `ServerInterceptor` verifies caller UID (and optional `--allow-exe` executable allowlist) on every unary and streaming RPC, emitting structured `slog` audit logs, alongside direct `buf.build/go/protovalidate` request validation.
-2. **Memory & Process Hardening (`smartcard-go/daemonkit/memsec`)**:
-   - `bitwarden-server` disables core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS).
+2. **Memory, Transport & Process Hardening (`smartcard-go/daemonkit/memsec`)**:
+   - `bitwarden-server` disables core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS), and enforces TLS 1.2+ on outbound Bitwarden HTTPS requests.
    - Long-lived keys and tokens are sealed in `memguard.Enclave`s; ephemeral buffers are cleared immediately with `clear()`.
    - Supports Go 1.27 `GOEXPERIMENT=runtimesecret` (`runtime/secret.Do`) via the `goexperiment.runtimesecret` build tag.
    - Zero secrets are persisted to disk (`$XDG_STATE_HOME/bitwarden/device_id` stores only a non-secret device UUID).
 3. **Secret-Free Configuration & Logging (`internal/config`, `smartcard-go/clikit/logging`)**:
    - `clikit/config` rejects passwords, PINs, tokens, and keys if placed in `config.yaml`.
    - `slog` wraps all handlers in a secret-redacting handler plus `Redacted` / `RedactedBytes` `LogValuer` types.
-4. **Automatic Locking (`internal/vault`, `smartcard-go/daemonkit/syslock`)**:
+4. **Automatic Locking & Background Sync (`internal/vault`, `smartcard-go/daemonkit/syslock`)**:
    - Idle timeout (`--lock-timeout`, default `15m`) plus optional hard cap (`--max-unlock-duration`).
+   - Background revision polling (`--sync-interval`, default `5m`) pulls remote changes via `/accounts/revision-date` while unlocked without resetting the idle lock timer (`sync --force` bypasses the revision cache).
    - Locks immediately on OS screen lock (`--lock-on-screen-lock`, default `true`: Linux `login1`/`ScreenSaver` D-Bus; macOS `CGSSessionScreenIsLocked`) and system suspend/wake (`--lock-on-sleep`, default `true`: Linux `PrepareForSleep` + wall-vs-monotonic clock-jump detector).
    - `SIGUSR1` immediately locks the daemon for custom screen-lock/idle hooks (`kill -USR1`).
 
-- **Read-only OpenSSH `ssh-agent` (`internal/sshagent`)**: Exposes Bitwarden Type 5 SSH keys (`CIPHER_TYPE_SSH_KEY`) over `--ssh-agent-socket` with kernel peer verification (`SO_PEERCRED` / `LOCAL_PEERCRED`), refusing `ssh-add` mutations and zeroing keys whenever locked.
+- **Read-only OpenSSH `ssh-agent` (`internal/sshagent`)**: Exposes Bitwarden Type 5 SSH keys (`CIPHER_TYPE_SSH_KEY`) over `--ssh-agent-socket` with kernel peer verification (`SO_PEERCRED` / `LOCAL_PEERCRED`), optional `--ssh-agent-allow-exe` allowlist, structured `slog` signing audit logs, refusal of `ssh-add` mutations, and immediate key erasure whenever locked.
 
 ## Build & Proto Generation
 
@@ -69,6 +70,7 @@ Authenticate and work with your vault:
 ./bin/bitwarden-client item get "GitHub" -f password
 ./bin/bitwarden-client item get "GitHub" -f password --copy   # auto-clears after --copy-ttl (default 30s)
 ./bin/bitwarden-client item get "GitHub" -f totp
+./bin/bitwarden-client sync --force                           # bypass revision-date check
 
 # Inject secrets into child processes (with automatic [REDACTED] stdout/stderr masking)
 DATABASE_URL="bw://Prod DB/password" ./bin/bitwarden-client run --env-file .env.bw -- ./my-app

@@ -51,10 +51,12 @@ type flags struct {
 	region            string
 	lockTimeout       time.Duration
 	maxUnlockDuration time.Duration
+	syncInterval      time.Duration
 	lockOnScreenLock  bool
 	lockOnSleep       bool
 	deviceName        string
 	allowExes         []string
+	sshAgentAllowExes []string
 	stateDir          string
 	fidoTransport     string
 	fidoDevice        string
@@ -79,10 +81,12 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&f.region, "region", "us", "Bitwarden cloud region: us or eu")
 	pf.DurationVar(&f.lockTimeout, "lock-timeout", 15*time.Minute, "idle auto-lock timeout (0 disables)")
 	pf.DurationVar(&f.maxUnlockDuration, "max-unlock-duration", 0, "hard maximum unlock duration regardless of activity (0 disables)")
+	pf.DurationVar(&f.syncInterval, "sync-interval", 5*time.Minute, "background vault revision sync interval while unlocked (0 disables)")
 	pf.BoolVar(&f.lockOnScreenLock, "lock-on-screen-lock", true, "auto-lock vault when OS screen locks")
 	pf.BoolVar(&f.lockOnSleep, "lock-on-sleep", true, "auto-lock vault when system sleeps or suspends")
 	pf.StringVar(&f.deviceName, "device-name", "", "device name reported to Bitwarden")
-	pf.StringSliceVar(&f.allowExes, "allow-exe", nil, "optional peer executable path allowlist")
+	pf.StringSliceVar(&f.allowExes, "allow-exe", nil, "optional peer executable path allowlist for the vault RPC socket")
+	pf.StringSliceVar(&f.sshAgentAllowExes, "ssh-agent-allow-exe", nil, "optional peer executable path allowlist for the SSH agent socket (defaults to same-UID)")
 	pf.StringVar(&f.stateDir, "state-dir", state.DefaultStateDir(), "directory for non-secret local state (device_id)")
 	pf.StringVar(&f.fidoTransport, "fido-transport", "auto", "default FIDO transport: auto, hid, nfc")
 	pf.StringVar(&f.fidoDevice, "fido-device", "", "default FIDO device selector")
@@ -129,6 +133,7 @@ func newRootCmd() *cobra.Command {
 			}
 			s.Row("Lock timeout", cfg.LockTimeout.String())
 			s.Row("Max unlock duration", cfg.MaxUnlockDuration.String())
+			s.Row("Sync interval", cfg.SyncInterval.String())
 			s.Row("Lock on screen lock", fmt.Sprintf("%v", cfg.LockOnScreenLock))
 			s.Row("Lock on sleep", fmt.Sprintf("%v", cfg.LockOnSleep))
 			s.Row("State dir", cfg.StateDir)
@@ -141,6 +146,9 @@ func newRootCmd() *cobra.Command {
 			}
 			if len(cfg.AllowExes) > 0 {
 				s.Row("Allowed exes", strings.Join(cfg.AllowExes, ", "))
+			}
+			if len(cfg.SSHAgentAllowExes) > 0 {
+				s.Row("SSH agent allowed exes", strings.Join(cfg.SSHAgentAllowExes, ", "))
 			}
 			return s.Flush()
 		},
@@ -199,6 +207,7 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		DefaultFidoDevice:    cfg.FidoDevice,
 		LockTimeout:          cfg.LockTimeout,
 		MaxUnlockDuration:    cfg.MaxUnlockDuration,
+		SyncInterval:         cfg.SyncInterval,
 		DeviceID:             deviceID,
 		DeviceName:           cfg.DeviceName,
 		Logger:               logger,
@@ -214,8 +223,10 @@ func runServe(cmd *cobra.Command, f *flags) error {
 			v.LockWithReason(string(reason))
 		},
 	})
+	syncDone := v.StartBackgroundSync(watchCtx)
 	defer func() {
 		cancelWatch()
+		<-syncDone
 		<-syslockDone
 	}()
 
@@ -226,6 +237,7 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		"hardened_runtime", memsec.SecretModeSupported(),
 		"lock_timeout", cfg.LockTimeout,
 		"max_unlock_duration", cfg.MaxUnlockDuration,
+		"sync_interval", cfg.SyncInterval,
 		"lock_on_screen_lock", cfg.LockOnScreenLock,
 		"lock_on_sleep", cfg.LockOnSleep,
 		"ssh_agent_socket", cfg.SSHAgentSocket,
@@ -254,7 +266,7 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		errCh <- sshagent.ServeUnix(serveCtx, cfg.SSHAgentSocket, sshagent.Options{
 			Vault:       v,
 			Logger:      logger,
-			AllowedExes: cfg.AllowExes,
+			AllowedExes: cfg.SSHAgentAllowExes,
 		})
 	}()
 

@@ -8,14 +8,18 @@
   <array>
     <string>/usr/local/bin/bitwarden-server</string>
     <string>serve</string>
-    <string>--lock-timeout</string>
-    <string>15m</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>Umask</key>
+  <integer>63</integer>
+  <!-- Optional user-private stderr log:
   <key>StandardErrorPath</key>
-  <string>/tmp/bitwarden-server.err.log</string>
+  <string>/Users/USERNAME/Library/Logs/bitwarden-server.log</string>
+  -->
 </dict>
 </plist>

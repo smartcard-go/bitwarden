@@ -111,37 +111,44 @@ func (v *Vault) ListSSHKeys() ([]SSHKeyEntry, error) {
 
 // SignSSH signs data using the Bitwarden Type 5 SSH private key matching pub.
 // The decrypted PEM key is wiped immediately on return and purged from secret heap.
-func (v *Vault) SignSSH(_ context.Context, pub ssh.PublicKey, data []byte, algo string) (*ssh.Signature, error) {
+func (v *Vault) SignSSH(ctx context.Context, pub ssh.PublicKey, data []byte, algo string) (*ssh.Signature, error) {
+	sig, _, err := v.SignSSHWithEntry(ctx, pub, data, algo)
+	return sig, err
+}
+
+// SignSSHWithEntry signs data using the Bitwarden Type 5 SSH private key matching pub
+// and returns the matched SSHKeyEntry metadata for audit logging.
+func (v *Vault) SignSSHWithEntry(_ context.Context, pub ssh.PublicKey, data []byte, algo string) (*ssh.Signature, SSHKeyEntry, error) {
 	if pub == nil {
-		return nil, errors.New("vault: ssh public key is nil")
+		return nil, SSHKeyEntry{}, errors.New("vault: ssh public key is nil")
 	}
 	wantMarshal := pub.Marshal()
 
 	entries, err := v.ListSSHKeys()
 	if err != nil {
-		return nil, err
+		return nil, SSHKeyEntry{}, err
 	}
-	var matchedID string
+	var matched SSHKeyEntry
 	for _, e := range entries {
 		if bytes.Equal(e.PublicKey.Marshal(), wantMarshal) {
-			matchedID = e.CipherID
+			matched = e
 			break
 		}
 	}
-	if matchedID == "" {
-		return nil, fmt.Errorf("%w: no matching SSH key in vault", ErrItemNotFound)
+	if matched.CipherID == "" {
+		return nil, SSHKeyEntry{}, fmt.Errorf("%w: no matching SSH key in vault", ErrItemNotFound)
 	}
 
-	raw, err := v.findCipher(matchedID)
+	raw, err := v.findCipher(matched.CipherID)
 	if err != nil {
-		return nil, err
+		return nil, matched, err
 	}
 	if raw.SshKey == nil || raw.SshKey.PrivateKey == "" {
-		return nil, fmt.Errorf("%w: SSH cipher %s has no private key", ErrFieldNotFound, matchedID)
+		return nil, matched, fmt.Errorf("%w: SSH cipher %s has no private key", ErrFieldNotFound, matched.CipherID)
 	}
 
 	defer memsec.PurgeSecretHeap()
-	return v.WithSymKey(raw.OrganizationID, func(baseKey *bwcrypto.SymKey) (*ssh.Signature, error) {
+	sig, err := v.WithSymKey(raw.OrganizationID, func(baseKey *bwcrypto.SymKey) (*ssh.Signature, error) {
 		key := baseKey
 		cKey, err := perCipherKey(raw, baseKey)
 		if err != nil {
@@ -174,4 +181,5 @@ func (v *Vault) SignSSH(_ context.Context, pub ssh.PublicKey, data []byte, algo 
 		}
 		return signer.Sign(rand.Reader, data)
 	})
+	return sig, matched, err
 }

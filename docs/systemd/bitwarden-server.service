@@ -5,12 +5,16 @@ Wants=pcscd.socket
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/bitwarden-server serve --lock-timeout 15m
+ExecStart=%h/.local/bin/bitwarden-server serve
 Restart=on-failure
 RestartSec=2s
 NoNewPrivileges=yes
-PrivateTmp=yes
 ProtectSystem=strict
+StateDirectory=bitwarden
+StateDirectoryMode=0700
+RuntimeDirectory=bitwarden-server
+RuntimeDirectoryMode=0700
+ReadWritePaths=%h/.local/state/bitwarden %t/bitwarden-server
 MemoryDenyWriteExecute=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

@@ -47,6 +47,7 @@ type Options struct {
 	AllowInsecureHTTP    bool
 	LockTimeout          time.Duration
 	MaxUnlockDuration    time.Duration
+	SyncInterval         time.Duration
 	DeviceID             string
 	DeviceName           string
 	DefaultFidoTransport string
@@ -119,9 +120,11 @@ type Vault struct {
 	prfRPID         string
 
 	// Vault cache stored encrypted in memory; decrypted on demand per RPC.
-	rawCiphers []bwapi.CipherResponse
-	rawFolders []bwapi.FolderResponse
-	lastSync   time.Time
+	rawCiphers       []bwapi.CipherResponse
+	rawFolders       []bwapi.FolderResponse
+	lastSync         time.Time
+	lastRevisionDate string
+	syncInterval     time.Duration
 
 	lockTimeout       time.Duration
 	lockTimer         *time.Timer
@@ -168,6 +171,7 @@ func New(opts Options) *Vault {
 		encOrgKeys:           make(map[string]string),
 		lockTimeout:          opts.LockTimeout,
 		maxUnlockDuration:    opts.MaxUnlockDuration,
+		syncInterval:         opts.SyncInterval,
 		defaultServerURL:     opts.DefaultServerURL,
 		defaultRegion:        region,
 		allowInsecureHTTP:    opts.AllowInsecureHTTP,
@@ -233,6 +237,13 @@ func (v *Vault) WithSymKey[T any](orgID string, fn func(key *bwcrypto.SymKey) (T
 		defer sym.Clear()
 		return fn(sym)
 	})
+}
+
+// State returns the current vault authentication state without resetting the idle timer.
+func (v *Vault) State() bitwardenv1.AuthState {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.state
 }
 
 // Status returns a snapshot of the vault authentication status without resetting

@@ -70,6 +70,10 @@ func (a *Agent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 
 // SignWithFlags signs data with key, honoring RSA-SHA2 flags.
 func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.SignatureFlags) (*ssh.Signature, error) {
+	return a.signWithPeer(key, data, flags, nil)
+}
+
+func (a *Agent) signWithPeer(key ssh.PublicKey, data []byte, flags agent.SignatureFlags, peer *ipc.PeerCred) (*ssh.Signature, error) {
 	var algo string
 	if key != nil && key.Type() == ssh.KeyAlgoRSA {
 		switch {
@@ -79,11 +83,45 @@ func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Signat
 			algo = ssh.KeyAlgoRSASHA256
 		}
 	}
-	return a.vault.SignSSH(context.Background(), key, data, algo)
+	sig, entry, err := a.vault.SignSSHWithEntry(context.Background(), key, data, algo)
+	if a.logger != nil {
+		algoLabel := algo
+		if algoLabel == "" && key != nil {
+			algoLabel = key.Type()
+		}
+		fp := entry.Fingerprint
+		if fp == "" && key != nil {
+			fp = ssh.FingerprintSHA256(key)
+		}
+		attrs := []any{
+			"key_name", entry.Name,
+			"fingerprint", fp,
+			"algorithm", algoLabel,
+		}
+		if peer != nil {
+			attrs = append(attrs,
+				"uid", peer.UID,
+				"pid", peer.PID,
+				"comm", peer.Comm,
+				"exe", peer.Exe,
+			)
+		}
+		if err != nil {
+			attrs = append(attrs, "error", err)
+			a.logger.Warn("ssh-agent sign rejected", attrs...)
+		} else {
+			a.logger.Info("ssh-agent signed request", attrs...)
+		}
+	}
+	return sig, err
 }
 
 // Signers returns read-only ssh.Signer views backed by the vault.
 func (a *Agent) Signers() ([]ssh.Signer, error) {
+	return a.signersWithPeer(nil)
+}
+
+func (a *Agent) signersWithPeer(peer *ipc.PeerCred) ([]ssh.Signer, error) {
 	entries, err := a.vault.ListSSHKeys()
 	if err != nil {
 		if errors.Is(err, vault.ErrLocked) || errors.Is(err, vault.ErrLoggedOut) {
@@ -93,7 +131,7 @@ func (a *Agent) Signers() ([]ssh.Signer, error) {
 	}
 	out := make([]ssh.Signer, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, &vaultSigner{agent: a, pub: e.PublicKey})
+		out = append(out, &vaultSigner{agent: a, pub: e.PublicKey, peer: peer})
 	}
 	return out, nil
 }
@@ -107,17 +145,44 @@ func (a *Agent) Extension(string, []byte) ([]byte, error) {
 	return nil, agent.ErrExtensionUnsupported
 }
 
+type peerAgent struct {
+	*Agent
+	peer ipc.PeerCred
+}
+
+var _ agent.ExtendedAgent = (*peerAgent)(nil)
+
+func (p *peerAgent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
+	return p.signWithPeer(key, data, 0, &p.peer)
+}
+
+func (p *peerAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.SignatureFlags) (*ssh.Signature, error) {
+	return p.signWithPeer(key, data, flags, &p.peer)
+}
+
+func (p *peerAgent) Signers() ([]ssh.Signer, error) {
+	return p.signersWithPeer(&p.peer)
+}
+
 type vaultSigner struct {
 	agent *Agent
 	pub   ssh.PublicKey
+	peer  *ipc.PeerCred
 }
 
 func (s *vaultSigner) PublicKey() ssh.PublicKey { return s.pub }
 func (s *vaultSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
-	return s.agent.Sign(s.pub, data)
+	return s.agent.signWithPeer(s.pub, data, 0, s.peer)
 }
 func (s *vaultSigner) SignWithAlgorithm(_ io.Reader, data []byte, algo string) (*ssh.Signature, error) {
-	return s.agent.vault.SignSSH(context.Background(), s.pub, data, algo)
+	var flags agent.SignatureFlags
+	switch algo {
+	case ssh.KeyAlgoRSASHA256:
+		flags = agent.SignatureFlagRsaSha256
+	case ssh.KeyAlgoRSASHA512:
+		flags = agent.SignatureFlagRsaSha512
+	}
+	return s.agent.signWithPeer(s.pub, data, flags, s.peer)
 }
 
 // ServeUnix listens on socketPath (0700 dir, 0600 socket), verifies kernel peer
@@ -173,11 +238,11 @@ func ServeUnix(ctx context.Context, socketPath string, opts Options) error {
 			opts.Logger.Debug("ssh-agent accepted peer", "uid", peer.UID, "pid", peer.PID, "comm", peer.Comm, "exe", peer.Exe)
 		}
 
-		go func(c net.Conn) {
+		go func(c net.Conn, p ipc.PeerCred) {
 			defer func() { _ = c.Close() }()
-			if err := agent.ServeAgent(ag, c); err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil && opts.Logger != nil {
+			if err := agent.ServeAgent(&peerAgent{Agent: ag, peer: p}, c); err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil && opts.Logger != nil {
 				opts.Logger.Debug("ssh-agent connection closed", "error", err)
 			}
-		}(conn)
+		}(conn, peer)
 	}
 }

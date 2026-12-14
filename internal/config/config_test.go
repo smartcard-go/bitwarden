@@ -366,3 +366,81 @@ client:
 		t.Fatalf("flag client = (AutoUnlock=%v, CopyTTL=%v), want (true, 0)", flagCli.AutoUnlock, flagCli.CopyTTL)
 	}
 }
+
+func TestServerSyncIntervalAndSSHAgentAllowExesPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "empty-xdg"))
+
+	defSrv, err := config.LoadServer(nil, "")
+	if err != nil {
+		t.Fatalf("LoadServer defaults: %v", err)
+	}
+	if defSrv.SyncInterval != 5*time.Minute {
+		t.Fatalf("default SyncInterval = %v, want 5m", defSrv.SyncInterval)
+	}
+	if len(defSrv.SSHAgentAllowExes) != 0 {
+		t.Fatalf("default SSHAgentAllowExes = %v, want empty", defSrv.SSHAgentAllowExes)
+	}
+
+	cfgPath := filepath.Join(dir, "server.yaml")
+	if err := os.WriteFile(cfgPath, []byte(`
+server:
+  sync-interval: 2m
+  allow-exe:
+    - /usr/local/bin/bitwarden-client
+  ssh-agent-allow-exe:
+    - /usr/bin/ssh
+    - /usr/bin/git
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fileSrv, err := config.LoadServer(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer file: %v", err)
+	}
+	if fileSrv.SyncInterval != 2*time.Minute {
+		t.Fatalf("file SyncInterval = %v, want 2m", fileSrv.SyncInterval)
+	}
+	if len(fileSrv.AllowExes) != 1 || fileSrv.AllowExes[0] != "/usr/local/bin/bitwarden-client" {
+		t.Fatalf("file AllowExes = %v", fileSrv.AllowExes)
+	}
+	if len(fileSrv.SSHAgentAllowExes) != 2 || fileSrv.SSHAgentAllowExes[0] != "/usr/bin/ssh" {
+		t.Fatalf("file SSHAgentAllowExes = %v", fileSrv.SSHAgentAllowExes)
+	}
+
+	t.Setenv("BITWARDEN_SYNC_INTERVAL", "0")
+	t.Setenv("BITWARDEN_SSH_AGENT_ALLOW_EXE", "/opt/bin/ssh, /opt/bin/git")
+	envSrv, err := config.LoadServer(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer env: %v", err)
+	}
+	if envSrv.SyncInterval != 0 {
+		t.Fatalf("env SyncInterval = %v, want 0", envSrv.SyncInterval)
+	}
+	if len(envSrv.SSHAgentAllowExes) != 2 || envSrv.SSHAgentAllowExes[1] != "/opt/bin/git" {
+		t.Fatalf("env SSHAgentAllowExes = %v", envSrv.SSHAgentAllowExes)
+	}
+
+	srvCmd := &cobra.Command{Use: "serve"}
+	var syncInt time.Duration
+	var sshAllow []string
+	srvCmd.Flags().DurationVar(&syncInt, "sync-interval", 5*time.Minute, "")
+	srvCmd.Flags().StringSliceVar(&sshAllow, "ssh-agent-allow-exe", nil, "")
+	if err := srvCmd.Flags().Set("sync-interval", "90s"); err != nil {
+		t.Fatal(err)
+	}
+	if err := srvCmd.Flags().Set("ssh-agent-allow-exe", "/usr/local/bin/ssh"); err != nil {
+		t.Fatal(err)
+	}
+	flagSrv, err := config.LoadServer(srvCmd, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer flag: %v", err)
+	}
+	if flagSrv.SyncInterval != 90*time.Second {
+		t.Fatalf("flag SyncInterval = %v, want 90s", flagSrv.SyncInterval)
+	}
+	if len(flagSrv.SSHAgentAllowExes) != 1 || flagSrv.SSHAgentAllowExes[0] != "/usr/local/bin/ssh" {
+		t.Fatalf("flag SSHAgentAllowExes = %v", flagSrv.SSHAgentAllowExes)
+	}
+}

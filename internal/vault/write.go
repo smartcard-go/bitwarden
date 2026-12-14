@@ -15,6 +15,10 @@ import (
 )
 
 func withAuthedAPI[T any](v *Vault, ctx context.Context, fn func(ctx context.Context, client *bwapi.Client, accessToken string) (T, error)) (T, error) {
+	return withAuthedAPIOpts(v, ctx, true, fn)
+}
+
+func withAuthedAPIOpts[T any](v *Vault, ctx context.Context, resetIdle bool, fn func(ctx context.Context, client *bwapi.Client, accessToken string) (T, error)) (T, error) {
 	var zero T
 	v.mu.Lock()
 	if v.state == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
@@ -29,8 +33,12 @@ func withAuthedAPI[T any](v *Vault, ctx context.Context, fn func(ctx context.Con
 	atSec := v.accessToken
 	rtSec := v.refreshToken
 	needRefresh := atSec == nil || (!v.tokenExpiry.IsZero() && !v.now().Before(v.tokenExpiry.Add(-30*time.Second)))
-	v.resetIdleTimerLocked()
+	if resetIdle {
+		v.resetIdleTimerLocked()
+	}
 	v.mu.Unlock()
+
+	defer memsec.PurgeSecretHeap()
 
 	client := v.newAPIClient(ep)
 	refreshed := false
@@ -46,23 +54,18 @@ func withAuthedAPI[T any](v *Vault, ctx context.Context, fn func(ctx context.Con
 	if atSec == nil {
 		return zero, errors.New("vault: no access token available")
 	}
-	accessToken, err := atSec.OpenDo(func(b []byte) (string, error) { return string(b), nil })
-	if err != nil {
-		return zero, err
-	}
-
-	res, err := fn(ctx, client, accessToken)
+	res, err := atSec.OpenDo(func(plain []byte) (T, error) {
+		return fn(ctx, client, string(plain))
+	})
 	if err != nil {
 		if apiErr, ok := errors.AsType[*bwapi.APIError](err); ok && apiErr.StatusCode == http.StatusUnauthorized && !refreshed && rtSec != nil {
 			newAT, rerr := v.refreshAccessToken(ctx, client, rtSec)
 			if rerr != nil {
 				return zero, rerr
 			}
-			accessToken, rerr = newAT.OpenDo(func(b []byte) (string, error) { return string(b), nil })
-			if rerr != nil {
-				return zero, rerr
-			}
-			res, err = fn(ctx, client, accessToken)
+			res, err = newAT.OpenDo(func(plain []byte) (T, error) {
+				return fn(ctx, client, string(plain))
+			})
 		}
 	}
 	return res, err

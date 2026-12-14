@@ -81,10 +81,12 @@ type ServerConfig struct {
 	Region            string
 	LockTimeout       time.Duration
 	MaxUnlockDuration time.Duration
+	SyncInterval      time.Duration
 	LockOnScreenLock  bool
 	LockOnSleep       bool
 	DeviceName        string
 	AllowExes         []string
+	SSHAgentAllowExes []string
 	StateDir          string
 	FidoTransport     string
 	FidoDevice        string
@@ -133,6 +135,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		"region":              "us",
 		"lock-timeout":        "15m",
 		"max-unlock-duration": "0s",
+		"sync-interval":       "5m",
 		"lock-on-screen-lock": true,
 		"lock-on-sleep":       true,
 		"state-dir":           state.DefaultStateDir(),
@@ -160,10 +163,12 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		Region:            resolveString(v, cmd, "region", "server.region", "region"),
 		LockTimeout:       resolveDuration(v, cmd, "lock-timeout", 15*time.Minute, "server.lock-timeout", "lock-timeout"),
 		MaxUnlockDuration: resolveDuration(v, cmd, "max-unlock-duration", 0, "server.max-unlock-duration", "max-unlock-duration"),
+		SyncInterval:      resolveDuration(v, cmd, "sync-interval", 5*time.Minute, "server.sync-interval", "sync-interval"),
 		LockOnScreenLock:  resolveBool(v, cmd, "lock-on-screen-lock", "server.lock-on-screen-lock", "lock-on-screen-lock"),
 		LockOnSleep:       resolveBool(v, cmd, "lock-on-sleep", "server.lock-on-sleep", "lock-on-sleep"),
 		DeviceName:        resolveString(v, cmd, "device-name", "server.device-name", "device-name"),
 		AllowExes:         resolveStringSlice(v, cmd, "allow-exe", "server.allow-exe", "allow-exe"),
+		SSHAgentAllowExes: resolveStringSlice(v, cmd, "ssh-agent-allow-exe", "server.ssh-agent-allow-exe", "ssh-agent-allow-exe"),
 		StateDir:          resolveString(v, cmd, "state-dir", "server.state-dir", "state-dir"),
 		FidoTransport:     resolveString(v, cmd, "fido-transport", "server.fido-transport", "fido-transport"),
 		FidoDevice:        resolveString(v, cmd, "fido-device", "server.fido-device", "fido-device"),

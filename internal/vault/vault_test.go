@@ -1,6 +1,7 @@
 package vault_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json/v2"
@@ -798,4 +799,278 @@ func TestVaultCRUDAndSSHKeyDecryption(t *testing.T) {
 		t.Fatalf("folderDeletes = %v, want [fld-1]", folderDeletes)
 	}
 	mu.Unlock()
+}
+
+func TestVaultConditionalSyncAndForce(t *testing.T) {
+	const email = "alice@example.com"
+	const password = "sync-test-password"
+	const kdfIters = 100
+
+	mk, err := bwcrypto.DeriveMasterKey([]byte(password), email, bwcrypto.KDFParams{Type: bwcrypto.KDFTypePBKDF2, Iterations: kdfIters})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedHash, err := bwcrypto.MasterPasswordHash(mk, []byte(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stretched, err := bwcrypto.StretchKey(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stretched.Clear()
+
+	userKeyRaw := make([]byte, 64)
+	_, _ = rand.Read(userKeyRaw)
+	userSym, err := bwcrypto.ParseSymKey(userKeyRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer userSym.Clear()
+	protectedKey, err := bwcrypto.EncryptSym(userKeyRaw, stretched)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	revVal := "100"
+	cipherName := "Initial Item"
+	revCalls := 0
+	syncCalls := 0
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /identity/accounts/prelogin", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, bwapi.PreloginResponse{Kdf: bwcrypto.KDFTypePBKDF2, KdfIterations: kdfIters})
+	})
+	mux.HandleFunc("POST /identity/connect/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("password") != expectedHash {
+			http.Error(w, "bad pass", http.StatusBadRequest)
+			return
+		}
+		_ = json.MarshalWrite(w, bwapi.TokenResponse{
+			AccessToken: "at", RefreshToken: "rt", ExpiresIn: 3600, TokenType: "Bearer", Key: protectedKey,
+		})
+	})
+	mux.HandleFunc("GET /api/accounts/revision-date", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		rv := revVal
+		revCalls++
+		mu.Unlock()
+		_ = json.MarshalWrite(w, rv)
+	})
+	mux.HandleFunc("GET /api/sync", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		name := cipherName
+		syncCalls++
+		mu.Unlock()
+		encName, err := bwcrypto.EncryptSym([]byte(name), userSym)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_ = json.MarshalWrite(w, bwapi.SyncResponse{
+			Profile: &bwapi.ProfileResponse{ID: "u1", Email: email},
+			Ciphers: []bwapi.CipherResponse{{ID: "c1", Type: 1, Name: encName}},
+		})
+	})
+
+	hs := httptest.NewServer(mux)
+	defer hs.Close()
+
+	v := vault.New(vault.Options{
+		DefaultServerURL:  hs.URL,
+		AllowInsecureHTTP: true,
+		DeviceID:          "sync-dev",
+		HTTPClient:        hs.Client(),
+	})
+	defer v.Logout()
+
+	if _, err := v.BeginPasswordLogin(t.Context(), email, []byte(password), "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	if syncCalls != 1 || revCalls == 0 {
+		mu.Unlock()
+		t.Fatalf("after login: syncCalls=%d revCalls=%d, want sync=1 rev>=1", syncCalls, revCalls)
+	}
+	prevRevCalls := revCalls
+	mu.Unlock()
+
+	// Unchanged revision date skips full /api/sync.
+	if err := v.Sync(t.Context(), false); err != nil {
+		t.Fatalf("Sync(force=false): %v", err)
+	}
+	mu.Lock()
+	if syncCalls != 1 || revCalls != prevRevCalls+1 {
+		mu.Unlock()
+		t.Fatalf("conditional sync should have skipped /api/sync: sync=%d rev=%d", syncCalls, revCalls)
+	}
+	mu.Unlock()
+
+	// --force bypasses /accounts/revision-date check.
+	if err := v.Sync(t.Context(), true); err != nil {
+		t.Fatalf("Sync(force=true): %v", err)
+	}
+	mu.Lock()
+	if syncCalls != 2 {
+		mu.Unlock()
+		t.Fatalf("forced sync should call /api/sync: sync=%d", syncCalls)
+	}
+	revVal = "200"
+	cipherName = "Updated Item"
+	mu.Unlock()
+
+	// Changed revision date triggers full /api/sync and refreshes items.
+	if err := v.Sync(t.Context(), false); err != nil {
+		t.Fatalf("Sync after update: %v", err)
+	}
+	mu.Lock()
+	if syncCalls != 3 {
+		mu.Unlock()
+		t.Fatalf("changed revision should call /api/sync: sync=%d", syncCalls)
+	}
+	mu.Unlock()
+	item, err := v.GetItem("c1")
+	if err != nil || item.Name != "Updated Item" {
+		t.Fatalf("GetItem after sync = (%+v, %v)", item, err)
+	}
+}
+
+func TestVaultBackgroundSyncDoesNotResetIdleLock(t *testing.T) {
+	const email = "alice@example.com"
+	const password = "bg-sync-password"
+	const kdfIters = 100
+
+	mk, err := bwcrypto.DeriveMasterKey([]byte(password), email, bwcrypto.KDFParams{Type: bwcrypto.KDFTypePBKDF2, Iterations: kdfIters})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedHash, err := bwcrypto.MasterPasswordHash(mk, []byte(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stretched, err := bwcrypto.StretchKey(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stretched.Clear()
+
+	userKeyRaw := make([]byte, 64)
+	_, _ = rand.Read(userKeyRaw)
+	userSym, err := bwcrypto.ParseSymKey(userKeyRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer userSym.Clear()
+	protectedKey, err := bwcrypto.EncryptSym(userKeyRaw, stretched)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	revVal := "1"
+	revHits := 0
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /identity/accounts/prelogin", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, bwapi.PreloginResponse{Kdf: bwcrypto.KDFTypePBKDF2, KdfIterations: kdfIters})
+	})
+	mux.HandleFunc("POST /identity/connect/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("password") != expectedHash {
+			http.Error(w, "bad pass", http.StatusBadRequest)
+			return
+		}
+		_ = json.MarshalWrite(w, bwapi.TokenResponse{
+			AccessToken: "at", RefreshToken: "rt", ExpiresIn: 3600, TokenType: "Bearer", Key: protectedKey,
+		})
+	})
+	mux.HandleFunc("GET /api/accounts/revision-date", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		rv := revVal
+		revHits++
+		mu.Unlock()
+		_ = json.MarshalWrite(w, rv)
+	})
+	mux.HandleFunc("GET /api/sync", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		rv := revVal
+		mu.Unlock()
+		enc1, _ := bwcrypto.EncryptSym([]byte("V1"), userSym)
+		ciphers := []bwapi.CipherResponse{{ID: "c1", Type: 1, Name: enc1}}
+		if rv == "2" {
+			enc2, _ := bwcrypto.EncryptSym([]byte("Remote Updated"), userSym)
+			ciphers = append(ciphers, bwapi.CipherResponse{ID: "c2", Type: 1, Name: enc2})
+		}
+		_ = json.MarshalWrite(w, bwapi.SyncResponse{
+			Profile: &bwapi.ProfileResponse{ID: "u1", Email: email},
+			Ciphers: ciphers,
+		})
+	})
+
+	hs := httptest.NewServer(mux)
+	defer hs.Close()
+
+	v := vault.New(vault.Options{
+		DefaultServerURL:  hs.URL,
+		AllowInsecureHTTP: true,
+		LockTimeout:       250 * time.Millisecond,
+		SyncInterval:      15 * time.Millisecond,
+		DeviceID:          "bg-dev",
+		HTTPClient:        hs.Client(),
+	})
+	defer v.Logout()
+
+	if _, err := v.BeginPasswordLogin(t.Context(), email, []byte(password), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	initialDeadline := v.Status(ipc.PeerCred{}).LockExpiresAt.AsTime()
+
+	mu.Lock()
+	revVal = "2"
+	mu.Unlock()
+
+	bgCtx, cancelBg := context.WithCancel(t.Context())
+	defer cancelBg()
+	done := v.StartBackgroundSync(bgCtx)
+
+	// Poll Status() (does not reset idle lock timer) until background sync pulls item c2.
+	deadline := time.Now().Add(2 * time.Second)
+	updated := false
+	for time.Now().Before(deadline) {
+		st := v.Status(ipc.PeerCred{})
+		if st.ItemCount == 2 {
+			updated = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !updated {
+		t.Fatal("background sync did not pull updated item before timeout")
+	}
+
+	// Verify background sync left idle lock deadline untouched and the vault still auto-locks.
+	if gotDeadline := v.Status(ipc.PeerCred{}).LockExpiresAt.AsTime(); !gotDeadline.Equal(initialDeadline) {
+		t.Fatalf("background sync modified LockExpiresAt from %v to %v", initialDeadline, gotDeadline)
+	}
+
+	lockWait := time.Now().Add(2 * time.Second)
+	for time.Now().Before(lockWait) && v.State() == bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if v.State() != bitwardenv1.AuthState_AUTH_STATE_LOCKED {
+		t.Fatalf("expected idle auto-lock despite background sync ticks, state = %v", v.State())
+	}
+
+	if err := v.UnlockPassword([]byte(password)); err != nil {
+		t.Fatalf("UnlockPassword: %v", err)
+	}
+	if it, err := v.GetItem("c2"); err != nil || it.Name != "Remote Updated" {
+		t.Fatalf("GetItem(c2) = (%+v, %v), want Remote Updated", it, err)
+	}
+
+	cancelBg()
+	<-done
 }

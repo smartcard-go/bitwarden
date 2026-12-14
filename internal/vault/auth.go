@@ -98,30 +98,25 @@ func (v *Vault) CompletePasswordLogin2FA(ctx context.Context, pending *PendingPa
 	if pending == nil {
 		return errors.New("vault: no pending password login")
 	}
+	defer memsec.PurgeSecretHeap()
 
-	passHash, err := pending.masterPassHash.OpenDo(func(plain []byte) (string, error) {
-		return string(plain), nil
+	tokResp, err := pending.masterPassHash.OpenDo(func(plain []byte) (*bwapi.TokenResponse, error) {
+		in := bwapi.PasswordLoginInput{
+			Email:            pending.email,
+			MasterPassHash:   string(plain),
+			DeviceIdentifier: v.deviceID,
+			DeviceName:       v.deviceName,
+		}
+		if isNewDeviceOTP {
+			in.NewDeviceOTP = code
+		} else {
+			p := provider
+			in.TwoFactorProv = &p
+			in.TwoFactorToken = code
+			in.TwoFactorRem = remember
+		}
+		return pending.client.TokenPassword(ctx, in)
 	})
-	if err != nil {
-		return err
-	}
-
-	in := bwapi.PasswordLoginInput{
-		Email:            pending.email,
-		MasterPassHash:   passHash,
-		DeviceIdentifier: v.deviceID,
-		DeviceName:       v.deviceName,
-	}
-	if isNewDeviceOTP {
-		in.NewDeviceOTP = code
-	} else {
-		p := provider
-		in.TwoFactorProv = &p
-		in.TwoFactorToken = code
-		in.TwoFactorRem = remember
-	}
-
-	tokResp, err := pending.client.TokenPassword(ctx, in)
 	if err != nil {
 		if tfErr, ok := errors.AsType[*bwapi.TwoFactorRequiredError](err); ok {
 			pending.twoFactorErr = tfErr
@@ -282,14 +277,23 @@ func (v *Vault) activateSession(
 	if err != nil {
 		return err
 	}
-	atSec, err := memsec.NewSecret([]byte(tok.AccessToken))
+	var atSec *memsec.Secret
+	memsec.DoSecret(func() {
+		atBytes := []byte(tok.AccessToken)
+		atSec, err = memsec.NewSecret(atBytes)
+		memsec.WipeBytes(atBytes)
+	})
 	if err != nil {
 		userSec.Destroy()
 		return err
 	}
 	var rtSec *memsec.Secret
 	if tok.RefreshToken != "" {
-		rtSec, err = memsec.NewSecret([]byte(tok.RefreshToken))
+		memsec.DoSecret(func() {
+			rtBytes := []byte(tok.RefreshToken)
+			rtSec, err = memsec.NewSecret(rtBytes)
+			memsec.WipeBytes(rtBytes)
+		})
 		if err != nil {
 			userSec.Destroy()
 			atSec.Destroy()

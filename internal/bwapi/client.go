@@ -3,6 +3,7 @@ package bwapi
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
@@ -19,6 +20,27 @@ const (
 	defaultClientName = "cli"
 	defaultClientVer  = "2026.12.0"
 )
+
+var defaultHTTPTransport = newDefaultHTTPTransport()
+
+func newDefaultHTTPTransport() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Transport{
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		}
+	}
+	cloned := base.Clone()
+	if cloned.TLSClientConfig != nil {
+		cloned.TLSClientConfig = cloned.TLSClientConfig.Clone()
+	} else {
+		cloned.TLSClientConfig = &tls.Config{}
+	}
+	if cloned.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		cloned.TLSClientConfig.MinVersion = tls.VersionTLS12
+	}
+	return cloned
+}
 
 // Client is a Bitwarden Identity & Vault REST client using Go 1.27 generic
 // request methods and encoding/json/v2.
@@ -49,12 +71,15 @@ func WithUserAgent(ua string) ClientOption {
 	}
 }
 
-// NewClient constructs a Client bound to endpoints.
+// NewClient constructs a Client bound to endpoints with TLS 1.2+ enforced.
 func NewClient(endpoints Endpoints, opts ...ClientOption) *Client {
 	c := &Client{
-		httpClient: &http.Client{Timeout: 30 * time.Second},
-		endpoints:  endpoints,
-		userAgent:  "smartcard-go-bitwarden/" + defaultClientVer,
+		httpClient: &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: defaultHTTPTransport,
+		},
+		endpoints: endpoints,
+		userAgent: "smartcard-go-bitwarden/" + defaultClientVer,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -333,6 +358,40 @@ func (c *Client) Sync(ctx context.Context, accessToken string) (*SyncResponse, e
 		nil,
 		WithBearerToken(accessToken),
 	)
+}
+
+// RevisionDate fetches the account's current vault revision timestamp from Bitwarden.
+// It accepts either a JSON integer (Unix milliseconds) or quoted timestamp string.
+func (c *Client) RevisionDate(ctx context.Context, accessToken string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoints.API+"/accounts/revision-date", nil)
+	if err != nil {
+		return "", fmt.Errorf("bwapi: build request: %w", err)
+	}
+	c.applyCommonHeaders(req.Header, []RequestOption{WithBearerToken(accessToken)})
+
+	rawResp, status, err := c.doRaw(req)
+	if err != nil {
+		return "", err
+	}
+	if status < 200 || status >= 300 {
+		return "", decodeError(status, rawResp)
+	}
+	trimmed := strings.TrimSpace(string(rawResp))
+	if trimmed == "" || trimmed == "null" {
+		return "", nil
+	}
+	if strings.HasPrefix(trimmed, `"`) {
+		var s string
+		if err := json.Unmarshal(rawResp, &s); err != nil {
+			return "", fmt.Errorf("bwapi: decode revision-date string: %w", err)
+		}
+		return strings.TrimSpace(s), nil
+	}
+	var n int64
+	if err := json.Unmarshal(rawResp, &n); err != nil {
+		return "", fmt.Errorf("bwapi: unexpected revision-date response %q: %w", trimmed, err)
+	}
+	return strconv.FormatInt(n, 10), nil
 }
 
 // CreateCipher creates a new encrypted cipher in Bitwarden.

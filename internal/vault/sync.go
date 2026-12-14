@@ -2,7 +2,9 @@ package vault
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -12,15 +14,71 @@ import (
 	"github.com/smartcard-go/daemonkit/memsec"
 )
 
-// Sync fetches the latest encrypted vault data from Bitwarden, refreshing the
-// access token first if needed.
+// Sync fetches encrypted vault data from Bitwarden, skipping the full /sync
+// payload when /accounts/revision-date matches unless force is true.
 func (v *Vault) Sync(ctx context.Context, force bool) error {
-	_ = force
-	syncResp, err := withAuthedAPI(v, ctx, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.SyncResponse, error) {
+	_, err := v.sync(ctx, force, true)
+	return err
+}
+
+func (v *Vault) sync(ctx context.Context, force, resetIdle bool) (bool, error) {
+	v.mu.RLock()
+	if v.state == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
+		v.mu.RUnlock()
+		return false, ErrLoggedOut
+	}
+	if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
+		v.mu.RUnlock()
+		return false, ErrLocked
+	}
+	hasSynced := !v.lastSync.IsZero()
+	prevRev := v.lastRevisionDate
+	v.mu.RUnlock()
+
+	var latestRev string
+	revUnsupported := false
+	if !force && hasSynced && prevRev != "" {
+		rev, revErr := withAuthedAPIOpts(v, ctx, resetIdle, func(ctx context.Context, client *bwapi.Client, accessToken string) (string, error) {
+			return client.RevisionDate(ctx, accessToken)
+		})
+		if revErr == nil {
+			latestRev = rev
+			if rev != "" && rev == prevRev {
+				v.mu.Lock()
+				if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
+					v.mu.Unlock()
+					return false, ErrLocked
+				}
+				v.lastSync = v.now()
+				if resetIdle {
+					v.resetIdleTimerLocked()
+				}
+				v.mu.Unlock()
+				return false, nil
+			}
+		} else {
+			if apiErr, ok := errors.AsType[*bwapi.APIError](revErr); ok &&
+				(apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed || apiErr.StatusCode == http.StatusNotImplemented) {
+				revUnsupported = true
+			} else {
+				return false, revErr
+			}
+		}
+	}
+
+	syncResp, err := withAuthedAPIOpts(v, ctx, resetIdle, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.SyncResponse, error) {
 		return client.Sync(ctx, accessToken)
 	})
 	if err != nil {
-		return err
+		return false, err
+	}
+
+	if latestRev == "" && !revUnsupported {
+		if rev, rerr := withAuthedAPIOpts(v, ctx, false, func(ctx context.Context, client *bwapi.Client, accessToken string) (string, error) {
+			return client.RevisionDate(ctx, accessToken)
+		}); rerr == nil && rev != "" {
+			latestRev = rev
+		}
 	}
 
 	activeCiphers := make([]bwapi.CipherResponse, 0, len(syncResp.Ciphers))
@@ -34,11 +92,14 @@ func (v *Vault) Sync(ctx context.Context, force bool) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
-		return ErrLocked
+		return false, ErrLocked
 	}
 	v.rawCiphers = activeCiphers
 	v.rawFolders = syncResp.Folders
 	v.lastSync = v.now()
+	if latestRev != "" {
+		v.lastRevisionDate = latestRev
+	}
 
 	if syncResp.Profile != nil {
 		if syncResp.Profile.Email != "" && v.email == "" {
@@ -100,31 +161,99 @@ func (v *Vault) Sync(ctx context.Context, force bool) error {
 		}
 	}
 
-	v.resetIdleTimerLocked()
+	if resetIdle {
+		v.resetIdleTimerLocked()
+	}
 	memsec.PurgeSecretHeap()
-	return nil
+	return true, nil
+}
+
+// StartBackgroundSync launches a background loop that polls /accounts/revision-date
+// every SyncInterval while unlocked without resetting the idle auto-lock timer.
+// The returned channel closes after ctx is canceled and the loop exits.
+func (v *Vault) StartBackgroundSync(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	v.mu.RLock()
+	interval := v.syncInterval
+	v.mu.RUnlock()
+	if interval <= 0 {
+		close(done)
+		return done
+	}
+
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if v.State() != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+					continue
+				}
+				tickCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				synced, err := v.sync(tickCtx, false, false)
+				cancel()
+				if err != nil {
+					if errors.Is(err, ErrLocked) || errors.Is(err, ErrLoggedOut) || ctx.Err() != nil {
+						continue
+					}
+					if v.logger != nil {
+						v.logger.Warn("background vault sync failed", "error", err)
+					}
+					continue
+				}
+				if synced && v.logger != nil {
+					v.logger.Info("background vault sync completed")
+				}
+			}
+		}
+	}()
+
+	return done
+}
+
+type refreshedTokens struct {
+	access    *memsec.Secret
+	refresh   *memsec.Secret
+	expiresIn int
 }
 
 func (v *Vault) refreshAccessToken(ctx context.Context, client *bwapi.Client, rtSec *memsec.Secret) (*memsec.Secret, error) {
-	rt, err := rtSec.OpenDo(func(b []byte) (string, error) { return string(b), nil })
-	if err != nil {
-		return nil, err
-	}
-	tokResp, err := client.RefreshToken(ctx, rt)
-	if err != nil {
-		return nil, fmt.Errorf("vault: refresh access token: %w", err)
-	}
-	newAT, err := memsec.NewSecret([]byte(tokResp.AccessToken))
-	if err != nil {
-		return nil, err
-	}
-	var newRT *memsec.Secret
-	if tokResp.RefreshToken != "" {
-		newRT, err = memsec.NewSecret([]byte(tokResp.RefreshToken))
-		if err != nil {
-			newAT.Destroy()
-			return nil, err
+	defer memsec.PurgeSecretHeap()
+
+	tokens, err := rtSec.OpenDo(func(plain []byte) (refreshedTokens, error) {
+		tokResp, rerr := client.RefreshToken(ctx, string(plain))
+		if rerr != nil {
+			return refreshedTokens{}, fmt.Errorf("vault: refresh access token: %w", rerr)
 		}
+		atBytes := []byte(tokResp.AccessToken)
+		newAT, aerr := memsec.NewSecret(atBytes)
+		memsec.WipeBytes(atBytes)
+		if aerr != nil {
+			return refreshedTokens{}, aerr
+		}
+		var newRT *memsec.Secret
+		if tokResp.RefreshToken != "" {
+			rtBytes := []byte(tokResp.RefreshToken)
+			newRT, aerr = memsec.NewSecret(rtBytes)
+			memsec.WipeBytes(rtBytes)
+			if aerr != nil {
+				newAT.Destroy()
+				return refreshedTokens{}, aerr
+			}
+		}
+		return refreshedTokens{
+			access:    newAT,
+			refresh:   newRT,
+			expiresIn: tokResp.ExpiresIn,
+		}, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	v.mu.Lock()
@@ -132,15 +261,15 @@ func (v *Vault) refreshAccessToken(ctx context.Context, client *bwapi.Client, rt
 	if v.accessToken != nil {
 		v.accessToken.Destroy()
 	}
-	v.accessToken = newAT
-	if newRT != nil {
+	v.accessToken = tokens.access
+	if tokens.refresh != nil {
 		if v.refreshToken != nil {
 			v.refreshToken.Destroy()
 		}
-		v.refreshToken = newRT
+		v.refreshToken = tokens.refresh
 	}
-	if tokResp.ExpiresIn > 0 {
-		v.tokenExpiry = v.now().Add(time.Duration(tokResp.ExpiresIn) * time.Second)
+	if tokens.expiresIn > 0 {
+		v.tokenExpiry = v.now().Add(time.Duration(tokens.expiresIn) * time.Second)
 	}
-	return newAT, nil
+	return tokens.access, nil
 }

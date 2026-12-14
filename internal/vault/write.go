@@ -8,17 +8,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/smartcard-go/daemonkit/memsec"
+
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
-func withAuthedAPI[T any](v *Vault, ctx context.Context, fn func(ctx context.Context, client *bwapi.Client, accessToken string) (T, error)) (T, error) {
-	return withAuthedAPIOpts(v, ctx, true, fn)
+func withAuthedAPI[T any](ctx context.Context, v *Vault, fn func(ctx context.Context, client *bwapi.Client, accessToken string) (T, error)) (T, error) {
+	return withAuthedAPIOpts(ctx, v, true, fn)
 }
 
-func withAuthedAPIOpts[T any](v *Vault, ctx context.Context, resetIdle bool, fn func(ctx context.Context, client *bwapi.Client, accessToken string) (T, error)) (T, error) {
+func withAuthedAPIOpts[T any](ctx context.Context, v *Vault, resetIdle bool, fn func(ctx context.Context, client *bwapi.Client, accessToken string) (T, error)) (T, error) {
 	var zero T
 	v.mu.Lock()
 	if v.state == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
@@ -98,7 +99,7 @@ func (v *Vault) CreateItem(ctx context.Context, item *bitwardenv1.ItemDetail) (*
 		return nil, err
 	}
 
-	created, err := withAuthedAPI(v, ctx, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.CipherResponse, error) {
+	created, err := withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.CipherResponse, error) {
 		return client.CreateCipher(ctx, accessToken, req)
 	})
 	if err != nil {
@@ -136,7 +137,7 @@ func (v *Vault) EditItem(ctx context.Context, query string, item *bitwardenv1.It
 	}
 
 	if item.Type == bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED {
-		item.Type = bitwardenv1.CipherType(existing.Type)
+		item.Type = bitwardenv1.CipherType(clampInt32(existing.Type))
 	}
 	if item.OrganizationId == "" {
 		item.OrganizationId = existing.OrganizationID
@@ -148,24 +149,18 @@ func (v *Vault) EditItem(ctx context.Context, query string, item *bitwardenv1.It
 	}
 
 	req, err := v.WithSymKey(existing.OrganizationID, func(baseKey *bwcrypto.SymKey) (*bwapi.CipherRequest, error) {
-		effKey := baseKey
-		if existing.Key != "" {
-			ck, perr := perCipherKey(existing, baseKey)
-			if perr != nil {
-				return nil, fmt.Errorf("vault: decrypt existing per-cipher key: %w", perr)
-			}
-			if ck != nil {
-				defer ck.Clear()
-				effKey = ck
-			}
+		effKey, cleanup, perr := resolveCipherKey(&existing, baseKey)
+		if perr != nil {
+			return nil, fmt.Errorf("vault: decrypt existing per-cipher key: %w", perr)
 		}
+		defer cleanup()
 		return encryptCipherRequest(item, folderID, existing.Key, effKey)
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	updated, err := withAuthedAPI(v, ctx, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.CipherResponse, error) {
+	updated, err := withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.CipherResponse, error) {
 		return client.UpdateCipher(ctx, accessToken, existing.ID, req)
 	})
 	if err != nil {
@@ -205,7 +200,7 @@ func (v *Vault) DeleteItem(ctx context.Context, query string, permanent bool) er
 		return err
 	}
 
-	_, err = withAuthedAPI(v, ctx, func(ctx context.Context, client *bwapi.Client, accessToken string) (struct{}, error) {
+	_, err = withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (struct{}, error) {
 		if permanent {
 			return struct{}{}, client.DeleteCipher(ctx, accessToken, existing.ID)
 		}
@@ -218,9 +213,9 @@ func (v *Vault) DeleteItem(ctx context.Context, query string, permanent bool) er
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	filtered := v.rawCiphers[:0]
-	for _, c := range v.rawCiphers {
-		if c.ID != existing.ID {
-			filtered = append(filtered, c)
+	for i := range v.rawCiphers {
+		if v.rawCiphers[i].ID != existing.ID {
+			filtered = append(filtered, v.rawCiphers[i])
 		}
 	}
 	v.rawCiphers = filtered
@@ -242,7 +237,7 @@ func (v *Vault) CreateFolder(ctx context.Context, name string) (*bitwardenv1.Fol
 		return nil, err
 	}
 
-	created, err := withAuthedAPI(v, ctx, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.FolderResponse, error) {
+	created, err := withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.FolderResponse, error) {
 		return client.CreateFolder(ctx, accessToken, &bwapi.FolderRequest{Name: encName})
 	})
 	if err != nil {
@@ -269,7 +264,7 @@ func (v *Vault) DeleteFolder(ctx context.Context, query string) error {
 		return err
 	}
 
-	_, err = withAuthedAPI(v, ctx, func(ctx context.Context, client *bwapi.Client, accessToken string) (struct{}, error) {
+	_, err = withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (struct{}, error) {
 		return struct{}{}, client.DeleteFolder(ctx, accessToken, folder.ID)
 	})
 	if err != nil {
@@ -384,115 +379,150 @@ func encryptCipherRequest(item *bitwardenv1.ItemDetail, folderID, existingKey st
 
 	switch item.Type {
 	case bitwardenv1.CipherType_CIPHER_TYPE_LOGIN:
-		l := &bwapi.LoginAPI{}
-		if item.Login != nil {
-			if l.Username, err = enc(item.Login.Username); err != nil {
-				return nil, err
-			}
-			if l.Password, err = enc(item.Login.Password); err != nil {
-				return nil, err
-			}
-			if l.Totp, err = enc(item.Login.Totp); err != nil {
-				return nil, err
-			}
-			for _, u := range item.Login.Uris {
-				if u == nil || u.Uri == "" {
-					continue
-				}
-				uEnc, uerr := enc(u.Uri)
-				if uerr != nil {
-					return nil, uerr
-				}
-				var matchPtr *int
-				if u.Match != 0 {
-					m := int(u.Match)
-					matchPtr = &m
-				}
-				l.Uris = append(l.Uris, bwapi.LoginURIAPI{URI: uEnc, Match: matchPtr})
-			}
-		}
-		req.Login = l
-
+		req.Login, err = encryptLoginAPI(item.Login, enc)
 	case bitwardenv1.CipherType_CIPHER_TYPE_SECURE_NOTE:
 		req.SecureNote = &bwapi.SecureNoteAPI{Type: 0}
-
 	case bitwardenv1.CipherType_CIPHER_TYPE_CARD:
-		c := &bwapi.CardAPI{}
-		if item.Card != nil {
-			if c.CardholderName, err = enc(item.Card.CardholderName); err != nil {
-				return nil, err
-			}
-			if c.Brand, err = enc(item.Card.Brand); err != nil {
-				return nil, err
-			}
-			if c.Number, err = enc(item.Card.Number); err != nil {
-				return nil, err
-			}
-			if c.ExpMonth, err = enc(item.Card.ExpMonth); err != nil {
-				return nil, err
-			}
-			if c.ExpYear, err = enc(item.Card.ExpYear); err != nil {
-				return nil, err
-			}
-			if c.Code, err = enc(item.Card.Code); err != nil {
-				return nil, err
-			}
-		}
-		req.Card = c
-
+		req.Card, err = encryptCardAPI(item.Card, enc)
 	case bitwardenv1.CipherType_CIPHER_TYPE_IDENTITY:
-		id := &bwapi.IdentityAPI{}
-		if item.Identity != nil {
-			pairs := []struct {
-				src string
-				dst *string
-			}{
-				{item.Identity.Title, &id.Title},
-				{item.Identity.FirstName, &id.FirstName},
-				{item.Identity.MiddleName, &id.MiddleName},
-				{item.Identity.LastName, &id.LastName},
-				{item.Identity.Username, &id.Username},
-				{item.Identity.Company, &id.Company},
-				{item.Identity.Email, &id.Email},
-				{item.Identity.Phone, &id.Phone},
-				{item.Identity.Address1, &id.Address1},
-				{item.Identity.Address2, &id.Address2},
-				{item.Identity.Address3, &id.Address3},
-				{item.Identity.City, &id.City},
-				{item.Identity.State, &id.State},
-				{item.Identity.PostalCode, &id.PostalCode},
-				{item.Identity.Country, &id.Country},
-				{item.Identity.Ssn, &id.SSN},
-				{item.Identity.PassportNumber, &id.PassportNumber},
-				{item.Identity.LicenseNumber, &id.LicenseNumber},
-			}
-			for _, p := range pairs {
-				v, perr := enc(p.src)
-				if perr != nil {
-					return nil, perr
-				}
-				*p.dst = v
-			}
-		}
-		req.Identity = id
-
+		req.Identity, err = encryptIdentityAPI(item.Identity, enc)
 	case bitwardenv1.CipherType_CIPHER_TYPE_SSH_KEY:
-		sk := &bwapi.SSHKeyAPI{}
-		if item.SshKey != nil {
-			if sk.PrivateKey, err = enc(item.SshKey.PrivateKey); err != nil {
-				return nil, err
-			}
-			if sk.PublicKey, err = enc(item.SshKey.PublicKey); err != nil {
-				return nil, err
-			}
-			if sk.KeyFingerprint, err = enc(item.SshKey.KeyFingerprint); err != nil {
-				return nil, err
-			}
-		}
-		req.SshKey = sk
+		req.SSHKey, err = encryptSSHKeyAPI(item.SshKey, enc)
+	case bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED:
+		return nil, fmt.Errorf("%w: item type is required", ErrInvalidInput)
+	default:
+		return nil, fmt.Errorf("%w: unsupported item type %v", ErrInvalidInput, item.Type)
+	}
+	if err != nil {
+		return nil, err
 	}
 
-	for _, f := range item.Fields {
+	req.Fields, err = encryptCustomFields(item.Fields, enc)
+	if err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+func encryptLoginAPI(login *bitwardenv1.LoginData, enc func(string) (string, error)) (*bwapi.LoginAPI, error) {
+	l := &bwapi.LoginAPI{}
+	if login == nil {
+		return l, nil
+	}
+	var err error
+	if l.Username, err = enc(login.Username); err != nil {
+		return nil, err
+	}
+	if l.Password, err = enc(login.Password); err != nil {
+		return nil, err
+	}
+	if l.Totp, err = enc(login.Totp); err != nil {
+		return nil, err
+	}
+	for _, u := range login.Uris {
+		if u == nil || u.Uri == "" {
+			continue
+		}
+		uEnc, uerr := enc(u.Uri)
+		if uerr != nil {
+			return nil, uerr
+		}
+		var matchPtr *int
+		if u.Match != 0 {
+			m := int(u.Match)
+			matchPtr = &m
+		}
+		l.Uris = append(l.Uris, bwapi.LoginURIAPI{URI: uEnc, Match: matchPtr})
+	}
+	return l, nil
+}
+
+func encryptCardAPI(card *bitwardenv1.CardData, enc func(string) (string, error)) (*bwapi.CardAPI, error) {
+	c := &bwapi.CardAPI{}
+	if card == nil {
+		return c, nil
+	}
+	var err error
+	if c.CardholderName, err = enc(card.CardholderName); err != nil {
+		return nil, err
+	}
+	if c.Brand, err = enc(card.Brand); err != nil {
+		return nil, err
+	}
+	if c.Number, err = enc(card.Number); err != nil {
+		return nil, err
+	}
+	if c.ExpMonth, err = enc(card.ExpMonth); err != nil {
+		return nil, err
+	}
+	if c.ExpYear, err = enc(card.ExpYear); err != nil {
+		return nil, err
+	}
+	if c.Code, err = enc(card.Code); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func encryptIdentityAPI(ident *bitwardenv1.IdentityData, enc func(string) (string, error)) (*bwapi.IdentityAPI, error) {
+	id := &bwapi.IdentityAPI{}
+	if ident == nil {
+		return id, nil
+	}
+	pairs := []struct {
+		src string
+		dst *string
+	}{
+		{ident.Title, &id.Title},
+		{ident.FirstName, &id.FirstName},
+		{ident.MiddleName, &id.MiddleName},
+		{ident.LastName, &id.LastName},
+		{ident.Username, &id.Username},
+		{ident.Company, &id.Company},
+		{ident.Email, &id.Email},
+		{ident.Phone, &id.Phone},
+		{ident.Address1, &id.Address1},
+		{ident.Address2, &id.Address2},
+		{ident.Address3, &id.Address3},
+		{ident.City, &id.City},
+		{ident.State, &id.State},
+		{ident.PostalCode, &id.PostalCode},
+		{ident.Country, &id.Country},
+		{ident.Ssn, &id.SSN},
+		{ident.PassportNumber, &id.PassportNumber},
+		{ident.LicenseNumber, &id.LicenseNumber},
+	}
+	for _, p := range pairs {
+		v, perr := enc(p.src)
+		if perr != nil {
+			return nil, perr
+		}
+		*p.dst = v
+	}
+	return id, nil
+}
+
+func encryptSSHKeyAPI(sshKey *bitwardenv1.SshKeyData, enc func(string) (string, error)) (*bwapi.SSHKeyAPI, error) {
+	sk := &bwapi.SSHKeyAPI{}
+	if sshKey == nil {
+		return sk, nil
+	}
+	var err error
+	if sk.PrivateKey, err = enc(sshKey.PrivateKey); err != nil {
+		return nil, err
+	}
+	if sk.PublicKey, err = enc(sshKey.PublicKey); err != nil {
+		return nil, err
+	}
+	if sk.KeyFingerprint, err = enc(sshKey.KeyFingerprint); err != nil {
+		return nil, err
+	}
+	return sk, nil
+}
+
+func encryptCustomFields(fields []*bitwardenv1.CustomField, enc func(string) (string, error)) ([]bwapi.FieldAPI, error) {
+	var out []bwapi.FieldAPI
+	for _, f := range fields {
 		if f == nil || strings.TrimSpace(f.Name) == "" {
 			continue
 		}
@@ -504,12 +534,11 @@ func encryptCipherRequest(item *bitwardenv1.ItemDetail, folderID, existingKey st
 		if verr != nil {
 			return nil, verr
 		}
-		req.Fields = append(req.Fields, bwapi.FieldAPI{
+		out = append(out, bwapi.FieldAPI{
 			Name:  fn,
 			Value: fv,
 			Type:  int(f.Type),
 		})
 	}
-
-	return req, nil
+	return out, nil
 }

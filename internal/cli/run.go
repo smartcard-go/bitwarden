@@ -81,51 +81,9 @@ type envEntry struct {
 }
 
 func (a *App) executeRun(cmd *cobra.Command, args, envFiles []string, noMasking bool) error {
-	envList, err := buildBaseEnv(os.Environ(), envFiles)
+	envList, secrets, err := a.resolveRunEnv(cmd.Context(), envFiles)
 	if err != nil {
 		return err
-	}
-
-	type refEntry struct {
-		idx int
-		ref SecretRef
-		raw string
-	}
-	var toResolve []refEntry
-	for i, e := range envList {
-		if strings.HasPrefix(e.val, "bw://") {
-			ref, perr := ParseSecretRef(e.val)
-			if perr != nil {
-				return clierr.Usage("env %s: %v", e.key, perr)
-			}
-			toResolve = append(toResolve, refEntry{idx: i, ref: ref, raw: e.val})
-		}
-	}
-
-	var secrets []string
-	if len(toResolve) > 0 {
-		cache := make(map[string]string, len(toResolve))
-		for _, item := range toResolve {
-			val, ok := cache[item.raw]
-			if !ok {
-				resp, rerr := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.GetItemFieldResponse, error) {
-					_, vc := a.clients()
-					return vc.GetItemField(ctx, &bitwardenv1.GetItemFieldRequest{
-						Query: item.ref.Item,
-						Field: item.ref.Field,
-					})
-				})
-				if rerr != nil {
-					return fmt.Errorf("resolve %s (%s): %w", envList[item.idx].key, item.raw, rerr)
-				}
-				val = resp.Value
-				cache[item.raw] = val
-			}
-			envList[item.idx].val = val
-			if val != "" {
-				secrets = append(secrets, val)
-			}
-		}
 	}
 
 	childEnv := make([]string, len(envList))
@@ -133,26 +91,19 @@ func (a *App) executeRun(cmd *cobra.Command, args, envFiles []string, noMasking 
 		childEnv[i] = e.key + "=" + e.val
 	}
 
-	outW := a.Out
-	errW := a.Err
-	var outMW, errMW *maskingWriter
-	if !noMasking {
-		if patterns := collectMaskPatterns(secrets); len(patterns) > 0 {
-			outMW = newMaskingWriter(a.Out, patterns)
-			errMW = newMaskingWriter(a.Err, patterns)
-			outW = outMW
-			errW = errMW
-		}
-	}
+	outW, errW, flushMaskers := a.buildMaskingWriters(secrets, noMasking)
 
-	child := exec.Command(args[0], args[1:]...)
+	child := exec.CommandContext(cmd.Context(), args[0], args[1:]...) //nolint:gosec // Intentional execution of user-specified command for secret injection.
+	child.Cancel = func() error {
+		return child.Process.Signal(syscall.SIGTERM)
+	}
 	child.Env = childEnv
 	child.Stdin = a.In
 	child.Stdout = outW
 	child.Stderr = errW
 
 	if startErr := child.Start(); startErr != nil {
-		return clierr.Explain(fmt.Sprintf("failed to execute %s", args[0]), startErr)
+		return clierr.Explain("failed to execute "+args[0], startErr)
 	}
 
 	doneCh := make(chan struct{})
@@ -164,11 +115,6 @@ func (a *App) executeRun(cmd *cobra.Command, args, envFiles []string, noMasking 
 			select {
 			case <-doneCh:
 				return
-			case <-cmd.Context().Done():
-				if child.Process != nil {
-					_ = child.Process.Signal(syscall.SIGTERM)
-				}
-				return
 			case sig := <-sigCh:
 				if child.Process != nil {
 					_ = child.Process.Signal(sig)
@@ -179,13 +125,7 @@ func (a *App) executeRun(cmd *cobra.Command, args, envFiles []string, noMasking 
 
 	waitErr := child.Wait()
 	close(doneCh)
-
-	if outMW != nil {
-		_ = outMW.Flush()
-	}
-	if errMW != nil {
-		_ = errMW.Flush()
-	}
+	flushMaskers()
 
 	if waitErr != nil {
 		if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); ok {
@@ -202,6 +142,74 @@ func (a *App) executeRun(cmd *cobra.Command, args, envFiles []string, noMasking 
 		return waitErr
 	}
 	return nil
+}
+
+func (a *App) resolveRunEnv(ctx context.Context, envFiles []string) ([]envEntry, []string, error) {
+	envList, err := buildBaseEnv(os.Environ(), envFiles)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	type refEntry struct {
+		idx int
+		ref SecretRef
+		raw string
+	}
+	var toResolve []refEntry
+	for i, e := range envList {
+		if strings.HasPrefix(e.val, "bw://") {
+			ref, perr := ParseSecretRef(e.val)
+			if perr != nil {
+				return nil, nil, clierr.Usage("env %s: %v", e.key, perr)
+			}
+			toResolve = append(toResolve, refEntry{idx: i, ref: ref, raw: e.val})
+		}
+	}
+
+	var secrets []string
+	if len(toResolve) > 0 {
+		cache := make(map[string]string, len(toResolve))
+		for _, item := range toResolve {
+			val, ok := cache[item.raw]
+			if !ok {
+				resp, rerr := withAutoUnlock(ctx, a, func(rpcCtx context.Context) (*bitwardenv1.GetItemFieldResponse, error) {
+					_, vc := a.clients()
+					return vc.GetItemField(rpcCtx, &bitwardenv1.GetItemFieldRequest{
+						Query: item.ref.Item,
+						Field: item.ref.Field,
+					})
+				})
+				if rerr != nil {
+					return nil, nil, fmt.Errorf("resolve %s (%s): %w", envList[item.idx].key, item.raw, rerr)
+				}
+				val = resp.Value
+				cache[item.raw] = val
+			}
+			envList[item.idx].val = val
+			if val != "" {
+				secrets = append(secrets, val)
+			}
+		}
+	}
+	return envList, secrets, nil
+}
+
+func (a *App) buildMaskingWriters(secrets []string, noMasking bool) (outW, errW io.Writer, flush func()) {
+	outW = a.Out
+	errW = a.Err
+	if noMasking {
+		return outW, errW, func() {}
+	}
+	patterns := collectMaskPatterns(secrets)
+	if len(patterns) == 0 {
+		return outW, errW, func() {}
+	}
+	outMW := newMaskingWriter(a.Out, patterns)
+	errMW := newMaskingWriter(a.Err, patterns)
+	return outMW, errMW, func() {
+		_ = outMW.Flush()
+		_ = errMW.Flush()
+	}
 }
 
 func buildBaseEnv(environ, envFiles []string) ([]envEntry, error) {
@@ -236,9 +244,9 @@ func buildBaseEnv(environ, envFiles []string) ([]envEntry, error) {
 }
 
 func parseEnvFile(path string) ([]envEntry, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // User explicitly passed env file path via --env-file flag.
 	if err != nil {
-		return nil, clierr.Explain(fmt.Sprintf("cannot open env file %s", path), err)
+		return nil, clierr.Explain("cannot open env file "+path, err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -284,36 +292,8 @@ func parseEnvValue(raw string) string {
 		}
 	}
 	if len(s) >= 1 && s[0] == '"' {
-		var b strings.Builder
-		b.Grow(len(s))
-		for i := 1; i < len(s); i++ {
-			if s[i] == '"' {
-				rest := strings.TrimSpace(s[i+1:])
-				if rest == "" || strings.HasPrefix(rest, "#") {
-					return b.String()
-				}
-				break
-			}
-			if s[i] == '\\' && i+1 < len(s) {
-				i++
-				switch s[i] {
-				case 'n':
-					b.WriteByte('\n')
-				case 'r':
-					b.WriteByte('\r')
-				case 't':
-					b.WriteByte('\t')
-				case '\\':
-					b.WriteByte('\\')
-				case '"':
-					b.WriteByte('"')
-				default:
-					b.WriteByte('\\')
-					b.WriteByte(s[i])
-				}
-				continue
-			}
-			b.WriteByte(s[i])
+		if val, ok := parseDoubleQuotedEnvValue(s); ok {
+			return val
 		}
 	}
 	if !strings.HasPrefix(s, "bw://") {
@@ -325,6 +305,43 @@ func parseEnvValue(raw string) string {
 		}
 	}
 	return s
+}
+
+func parseDoubleQuotedEnvValue(s string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 1; i < len(s); i++ {
+		if s[i] == '"' {
+			rest := strings.TrimSpace(s[i+1:])
+			return b.String(), rest == "" || strings.HasPrefix(rest, "#")
+		}
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			ch, known := unescapeEnvByte(s[i])
+			if !known {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(ch)
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return "", false
+}
+
+func unescapeEnvByte(ch byte) (byte, bool) {
+	switch ch {
+	case 'n':
+		return '\n', true
+	case 'r':
+		return '\r', true
+	case 't':
+		return '\t', true
+	case '\\', '"':
+		return ch, true
+	default:
+		return ch, false
+	}
 }
 
 func collectMaskPatterns(secrets []string) []string {

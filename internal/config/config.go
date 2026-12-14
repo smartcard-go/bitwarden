@@ -15,8 +15,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
-	"github.com/smartcard-go/bitwarden/internal/state"
 	"github.com/smartcard-go/daemonkit/ipc"
+
+	"github.com/smartcard-go/bitwarden/internal/state"
 )
 
 const (
@@ -58,7 +59,7 @@ func buildForbiddenKeys() []string {
 		"prf-key",
 	}
 	base := slices.Concat(clikitcfg.DefaultForbiddenSecretKeys, extra)
-	var out []string
+	out := make([]string, 0, len(base)+2*len(base))
 	out = append(out, base...)
 	for _, k := range base {
 		out = append(out, "server."+k, "client."+k)
@@ -77,6 +78,7 @@ type CommonConfig struct {
 // ServerConfig holds resolved configuration for bitwarden-server.
 type ServerConfig struct {
 	CommonConfig
+
 	ServerURL         string
 	Region            string
 	LockTimeout       time.Duration
@@ -92,11 +94,13 @@ type ServerConfig struct {
 	FidoTransport     string
 	FidoDevice        string
 	SSHAgentSocket    string
+	SSHAgentConfirm   bool
 }
 
 // ClientConfig holds resolved configuration for bitwarden-client.
 type ClientConfig struct {
 	CommonConfig
+
 	AuthMethod    string
 	Email         string
 	ServerURL     string
@@ -140,6 +144,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		"sync-interval":       "5m",
 		"lock-on-screen-lock": true,
 		"lock-on-sleep":       true,
+		"ssh-agent-confirm":   false,
 		"state-dir":           state.DefaultStateDir(),
 		"fido-transport":      "auto",
 	}
@@ -155,12 +160,10 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 	}
 
 	cfg := ServerConfig{
-		CommonConfig: CommonConfig{
-			ConfigUsed: used,
-			Socket:     resolveString(v, cmd, "socket", "server.socket", "socket"),
-			LogLevel:   resolveString(v, cmd, "log-level", "server.log-level", "log-level"),
-			LogFormat:  resolveString(v, cmd, "log-format", "server.log-format", "log-format"),
-		},
+		ConfigUsed:        used,
+		Socket:            resolveString(v, cmd, "socket", "server.socket", "socket"),
+		LogLevel:          resolveString(v, cmd, "log-level", "server.log-level", "log-level"),
+		LogFormat:         resolveString(v, cmd, "log-format", "server.log-format", "log-format"),
 		ServerURL:         resolveString(v, cmd, "server-url", "server.server-url", "server-url"),
 		Region:            resolveString(v, cmd, "region", "server.region", "region"),
 		LockTimeout:       resolveDuration(v, cmd, "lock-timeout", 15*time.Minute, "server.lock-timeout", "lock-timeout"),
@@ -176,6 +179,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		FidoTransport:     resolveString(v, cmd, "fido-transport", "server.fido-transport", "fido-transport"),
 		FidoDevice:        resolveString(v, cmd, "fido-device", "server.fido-device", "fido-device"),
 		SSHAgentSocket:    resolveString(v, cmd, "ssh-agent-socket", "server.ssh-agent-socket", "ssh-agent-socket"),
+		SSHAgentConfirm:   resolveBool(v, cmd, "ssh-agent-confirm", "server.ssh-agent-confirm", "ssh-agent-confirm"),
 	}
 	return cfg, nil
 }
@@ -213,12 +217,10 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 	}
 
 	cfg := ClientConfig{
-		CommonConfig: CommonConfig{
-			ConfigUsed: used,
-			Socket:     resolveString(v, cmd, "socket", "client.socket", "socket"),
-			LogLevel:   resolveString(v, cmd, "log-level", "client.log-level", "log-level"),
-			LogFormat:  resolveString(v, cmd, "log-format", "client.log-format", "log-format"),
-		},
+		ConfigUsed:    used,
+		Socket:        resolveString(v, cmd, "socket", "client.socket", "socket"),
+		LogLevel:      resolveString(v, cmd, "log-level", "client.log-level", "log-level"),
+		LogFormat:     resolveString(v, cmd, "log-format", "client.log-format", "log-format"),
 		AuthMethod:    resolveString(v, cmd, "auth-method", "client.auth-method", "auth-method"),
 		Email:         resolveString(v, cmd, "email", "client.email", "email"),
 		ServerURL:     resolveString(v, cmd, "server-url", "client.server-url", "server.server-url", "server-url"),

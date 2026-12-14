@@ -24,6 +24,9 @@ import (
 	"github.com/smartcard-go/hid"
 	"github.com/smartcard-go/hid/hidtest"
 
+	"github.com/smartcard-go/clikit/logging"
+	"github.com/smartcard-go/daemonkit/ipc"
+
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
@@ -31,8 +34,6 @@ import (
 	"github.com/smartcard-go/bitwarden/internal/fido"
 	"github.com/smartcard-go/bitwarden/internal/server"
 	"github.com/smartcard-go/bitwarden/internal/vault"
-	"github.com/smartcard-go/clikit/logging"
-	"github.com/smartcard-go/daemonkit/ipc"
 )
 
 type mockBitwardenFixture struct {
@@ -108,7 +109,7 @@ func newMockBitwarden(t *testing.T, withCTAP bool) *mockBitwardenFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encOrgKey, err := bwcrypto.EncryptRSAOAEP_SHA1(f.orgKey, &acctRSA.PublicKey)
+	encOrgKey, err := bwcrypto.EncryptRSAOAEPSHA1(f.orgKey, &acctRSA.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +446,7 @@ func newMockBitwarden(t *testing.T, withCTAP bool) *mockBitwardenFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		encPRFUser, err = bwcrypto.EncryptRSAOAEP_SHA1(f.userKey, &prfRSA.PublicKey)
+		encPRFUser, err = bwcrypto.EncryptRSAOAEPSHA1(f.userKey, &prfRSA.PublicKey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -461,7 +462,7 @@ func TestEndToEndPassword2FAVaultAndUDS(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger, _ := logging.New(logging.Config{Level: "info", Format: "text"}, &logBuf)
 
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL: fx.server.URL,
 		LockTimeout:      10 * time.Minute,
 		DeviceID:         "test-device-uuid",
@@ -588,7 +589,7 @@ func TestEndToEndFidoPrfAndWebAuthn2FA(t *testing.T) {
 	fx := newMockBitwarden(t, true)
 	logger, _ := logging.New(logging.Config{Level: "warn", Format: "text"}, &bytes.Buffer{})
 
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL: fx.server.URL,
 		LockTimeout:      10 * time.Minute,
 		DeviceID:         "test-fido-uuid",

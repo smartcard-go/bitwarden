@@ -2,14 +2,16 @@ package vault
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/smartcard-go/daemonkit/memsec"
+
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // ListFolders returns all decrypted vault folders.
@@ -73,9 +75,7 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 	rawFolders := append([]bwapi.FolderResponse(nil), v.rawFolders...)
 	userSec := v.userSymKey
 	orgSecs := make(map[string]*memsec.Secret, len(v.orgKeys))
-	for k, s := range v.orgKeys {
-		orgSecs[k] = s
-	}
+	maps.Copy(orgSecs, v.orgKeys)
 	v.resetIdleTimerLocked()
 	v.mu.Unlock()
 
@@ -86,26 +86,8 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 		}
 		defer userSym.Clear()
 
-		folderNames := make(map[string]string, len(rawFolders))
-		for _, f := range rawFolders {
-			if fname, derr := bwcrypto.DecryptString(f.Name, userSym); derr == nil {
-				folderNames[f.ID] = fname
-			}
-		}
-
-		// Resolve folder name -> folder ID if FolderQuery is provided.
-		targetFolderID := strings.TrimSpace(filter.FolderQuery)
-		if targetFolderID != "" {
-			for id, fname := range folderNames {
-				if id == targetFolderID {
-					break
-				}
-				if strings.EqualFold(fname, targetFolderID) {
-					targetFolderID = id
-					break
-				}
-			}
-		}
+		folderNames := decryptFolderNames(rawFolders, userSym)
+		targetFolderID := resolveFilterFolderID(filter.FolderQuery, folderNames)
 
 		// Cache opened org symmetric keys for this batch call only.
 		orgSyms := make(map[string]*bwcrypto.SymKey)
@@ -117,69 +99,100 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 
 		search := strings.ToLower(strings.TrimSpace(filter.Search))
 		out := make([]*bitwardenv1.ItemSummary, 0, len(rawCiphers))
-
-		for _, c := range rawCiphers {
-			if filter.FavoriteOnly && !c.Favorite {
-				continue
+		for i := range rawCiphers {
+			if summary, ok := buildFilteredSummary(&rawCiphers[i], filter, targetFolderID, search, folderNames, userSym, orgSecs, orgSyms); ok {
+				out = append(out, summary)
 			}
-			if targetFolderID != "" && c.FolderID != targetFolderID {
-				continue
-			}
-			ct := bitwardenv1.CipherType(c.Type)
-			if filter.Type != bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED && ct != filter.Type {
-				continue
-			}
-
-			key, kerr := resolveBatchCipherKey(c, userSym, orgSecs, orgSyms)
-			if kerr != nil {
-				continue
-			}
-			cKey, perr := perCipherKey(c, key)
-			if perr != nil {
-				continue
-			}
-			effKey := key
-			if cKey != nil {
-				effKey = cKey
-			}
-
-			name, _ := bwcrypto.DecryptString(c.Name, effKey)
-			var username string
-			var uris []string
-			var hasTOTP bool
-			if c.Login != nil {
-				username, _ = bwcrypto.DecryptString(c.Login.Username, effKey)
-				hasTOTP = c.Login.Totp != ""
-				for _, u := range c.Login.Uris {
-					if decURI, uerr := bwcrypto.DecryptString(u.URI, effKey); uerr == nil && decURI != "" {
-						uris = append(uris, decURI)
-					}
-				}
-			}
-			if cKey != nil {
-				cKey.Clear()
-			}
-
-			if search != "" && !matchesSearch(name, username, uris, search) {
-				continue
-			}
-
-			out = append(out, &bitwardenv1.ItemSummary{
-				Id:             c.ID,
-				Name:           name,
-				Type:           ct,
-				FolderId:       c.FolderID,
-				FolderName:     folderNames[c.FolderID],
-				Username:       username,
-				Uris:           uris,
-				Favorite:       c.Favorite,
-				HasTotp:        hasTOTP,
-				OrganizationId: c.OrganizationID,
-				RevisionDate:   c.RevisionDate,
-			})
 		}
 		return out, nil
 	})
+}
+
+func decryptFolderNames(rawFolders []bwapi.FolderResponse, userSym *bwcrypto.SymKey) map[string]string {
+	folderNames := make(map[string]string, len(rawFolders))
+	for _, f := range rawFolders {
+		if fname, derr := bwcrypto.DecryptString(f.Name, userSym); derr == nil {
+			folderNames[f.ID] = fname
+		}
+	}
+	return folderNames
+}
+
+func resolveFilterFolderID(folderQuery string, folderNames map[string]string) string {
+	q := strings.TrimSpace(folderQuery)
+	if q == "" {
+		return ""
+	}
+	for id, fname := range folderNames {
+		if id == q || strings.EqualFold(fname, q) {
+			return id
+		}
+	}
+	return q
+}
+
+func buildFilteredSummary(
+	c *bwapi.CipherResponse,
+	filter ListItemsFilter,
+	targetFolderID, search string,
+	folderNames map[string]string,
+	userSym *bwcrypto.SymKey,
+	orgSecs map[string]*memsec.Secret,
+	orgSyms map[string]*bwcrypto.SymKey,
+) (*bitwardenv1.ItemSummary, bool) {
+	if filter.FavoriteOnly && !c.Favorite {
+		return nil, false
+	}
+	if targetFolderID != "" && c.FolderID != targetFolderID {
+		return nil, false
+	}
+	ct := bitwardenv1.CipherType(clampInt32(c.Type))
+	if filter.Type != bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED && ct != filter.Type {
+		return nil, false
+	}
+
+	key, kerr := resolveBatchCipherKey(c, userSym, orgSecs, orgSyms)
+	if kerr != nil {
+		return nil, false
+	}
+	effKey, cleanup, perr := resolveCipherKey(c, key)
+	if perr != nil {
+		return nil, false
+	}
+	defer cleanup()
+
+	name, _ := bwcrypto.DecryptString(c.Name, effKey)
+	username, uris, hasTOTP := decryptLoginSummary(c.Login, effKey)
+	if search != "" && !matchesSearch(name, username, uris, search) {
+		return nil, false
+	}
+	return &bitwardenv1.ItemSummary{
+		Id:             c.ID,
+		Name:           name,
+		Type:           ct,
+		FolderId:       c.FolderID,
+		FolderName:     folderNames[c.FolderID],
+		Username:       username,
+		Uris:           uris,
+		Favorite:       c.Favorite,
+		HasTotp:        hasTOTP,
+		OrganizationId: c.OrganizationID,
+		RevisionDate:   c.RevisionDate,
+	}, true
+}
+
+func decryptLoginSummary(login *bwapi.LoginAPI, effKey *bwcrypto.SymKey) (username string, uris []string, hasTOTP bool) {
+	if login == nil {
+		return "", nil, false
+	}
+	username, _ = bwcrypto.DecryptString(login.Username, effKey)
+	hasTOTP = login.Totp != ""
+	for _, u := range login.Uris {
+		if decURI, uerr := bwcrypto.DecryptString(u.URI, effKey); uerr == nil && decURI != "" {
+			uris = append(uris, decURI)
+		}
+	}
+	return username, uris, hasTOTP
 }
 
 // GetItem resolves a cipher by ID or unique name and decrypts its full details.
@@ -189,7 +202,7 @@ func (v *Vault) GetItem(query string) (*bitwardenv1.ItemDetail, error) {
 		return nil, err
 	}
 	detail, err := v.WithSymKey(raw.OrganizationID, func(baseKey *bwcrypto.SymKey) (*bitwardenv1.ItemDetail, error) {
-		return decryptCipherDetail(raw, baseKey)
+		return decryptCipherDetail(&raw, baseKey)
 	})
 	if err != nil {
 		return nil, err
@@ -257,32 +270,8 @@ func extractItemField(detail *bitwardenv1.ItemDetail, field string, now time.Tim
 	}
 	key := strings.ToLower(rawField)
 
-	if name, ok := cutPrefixCaseInsensitive(rawField, "fields."); ok {
-		if val, found := lookupCustomField(detail.Fields, name); found {
-			return &FieldValue{Value: val}, nil
-		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
-	}
-	if sub, ok := strings.CutPrefix(key, "card."); ok {
-		if val := lookupCardField(detail.Card, sub); val != "" {
-			return &FieldValue{Value: val}, nil
-		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
-	}
-	if sub, ok := strings.CutPrefix(key, "identity."); ok {
-		if val := lookupIdentityField(detail.Identity, sub); val != "" {
-			return &FieldValue{Value: val}, nil
-		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
-	}
-	if sub, ok := strings.CutPrefix(key, "ssh."); ok {
-		if val := lookupSSHKeyField(detail.SshKey, sub); val != "" {
-			return &FieldValue{Value: val}, nil
-		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
-	}
-	if idxStr, ok := strings.CutPrefix(key, "uri."); ok {
-		return extractIndexedURI(detail.Login, idxStr, field)
+	if fv, handled, err := extractPrefixedField(detail, rawField, key, field); handled {
+		return fv, err
 	}
 
 	switch key {
@@ -302,40 +291,68 @@ func extractItemField(detail *bitwardenv1.ItemDetail, field string, now time.Tim
 		return nonEmptyField(detail.RevisionDate, field)
 	case "notes":
 		return nonEmptyField(detail.Notes, field)
+	default:
+		return extractLoginCoreField(detail.Login, key, field, now)
+	}
+}
+
+func extractPrefixedField(detail *bitwardenv1.ItemDetail, rawField, key, origField string) (*FieldValue, bool, error) {
+	if name, ok := cutPrefixCaseInsensitive(rawField, "fields."); ok {
+		if val, found := lookupCustomField(detail.Fields, name); found {
+			return &FieldValue{Value: val}, true, nil
+		}
+		return nil, true, fmt.Errorf("%w: %s", ErrFieldNotFound, origField)
+	}
+	if sub, ok := strings.CutPrefix(key, "card."); ok {
+		fv, err := nonEmptyField(lookupCardField(detail.Card, sub), origField)
+		return fv, true, err
+	}
+	if sub, ok := strings.CutPrefix(key, "identity."); ok {
+		fv, err := nonEmptyField(lookupIdentityField(detail.Identity, sub), origField)
+		return fv, true, err
+	}
+	if sub, ok := strings.CutPrefix(key, "ssh."); ok {
+		fv, err := nonEmptyField(lookupSSHKeyField(detail.SshKey, sub), origField)
+		return fv, true, err
+	}
+	if idxStr, ok := strings.CutPrefix(key, "uri."); ok {
+		fv, err := extractIndexedURI(detail.Login, idxStr, origField)
+		return fv, true, err
+	}
+	return nil, false, nil
+}
+
+func extractLoginCoreField(login *bitwardenv1.LoginData, key, origField string, now time.Time) (*FieldValue, error) {
+	switch key {
 	case "username":
-		if detail.Login != nil && detail.Login.Username != "" {
-			return &FieldValue{Value: detail.Login.Username}, nil
+		if login != nil && login.Username != "" {
+			return &FieldValue{Value: login.Username}, nil
 		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
 	case "password":
-		if detail.Login != nil && detail.Login.Password != "" {
-			return &FieldValue{Value: detail.Login.Password}, nil
+		if login != nil && login.Password != "" {
+			return &FieldValue{Value: login.Password}, nil
 		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
 	case "totp":
-		if detail.Login == nil || detail.Login.Totp == "" {
+		if login == nil || login.Totp == "" {
 			return nil, ErrNoTOTP
 		}
-		return generateTOTPField(detail.Login.Totp, now)
+		return generateTOTPField(login.Totp, now)
 	case "totp_secret":
-		if detail.Login != nil && detail.Login.Totp != "" {
-			return &FieldValue{Value: detail.Login.Totp}, nil
+		if login != nil && login.Totp != "" {
+			return &FieldValue{Value: login.Totp}, nil
 		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
 	case "uri":
-		if detail.Login != nil && len(detail.Login.Uris) > 0 && detail.Login.Uris[0].Uri != "" {
-			return &FieldValue{Value: detail.Login.Uris[0].Uri}, nil
+		if login != nil && len(login.Uris) > 0 && login.Uris[0].Uri != "" {
+			return &FieldValue{Value: login.Uris[0].Uri}, nil
 		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
 	case "uris":
-		if detail.Login != nil {
-			if joined := joinLoginURIs(detail.Login.Uris); joined != "" {
+		if login != nil {
+			if joined := joinLoginURIs(login.Uris); joined != "" {
 				return &FieldValue{Value: joined}, nil
 			}
 		}
-		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
 	}
-	return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
+	return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, origField)
 }
 
 func nonEmptyField(val, orig string) (*FieldValue, error) {
@@ -444,8 +461,8 @@ func generateTOTPField(seed string, now time.Time) (*FieldValue, error) {
 	}
 	return &FieldValue{
 		Value:                code,
-		TOTPPeriod:           int32(period),
-		TOTPRemainingSeconds: int32(rem),
+		TOTPPeriod:           clampInt32(period),
+		TOTPRemainingSeconds: clampInt32(rem),
 	}, nil
 }
 
@@ -514,15 +531,13 @@ func (v *Vault) findCipher(query string) (bwapi.CipherResponse, error) {
 	rawCiphers := append([]bwapi.CipherResponse(nil), v.rawCiphers...)
 	userSec := v.userSymKey
 	orgSecs := make(map[string]*memsec.Secret, len(v.orgKeys))
-	for k, s := range v.orgKeys {
-		orgSecs[k] = s
-	}
+	maps.Copy(orgSecs, v.orgKeys)
 	v.resetIdleTimerLocked()
 	v.mu.Unlock()
 
-	for _, c := range rawCiphers {
-		if c.ID == q {
-			return c, nil
+	for i := range rawCiphers {
+		if rawCiphers[i].ID == q {
+			return rawCiphers[i], nil
 		}
 	}
 
@@ -531,59 +546,8 @@ func (v *Vault) findCipher(query string) (bwapi.CipherResponse, error) {
 		err    error
 	}
 	res, err := userSec.OpenDo(func(userPlain []byte) (matchRes, error) {
-		userSym, err := bwcrypto.ParseSymKey(userPlain)
-		if err != nil {
-			return matchRes{}, err
-		}
-		defer userSym.Clear()
-
-		orgSyms := make(map[string]*bwcrypto.SymKey)
-		defer func() {
-			for _, k := range orgSyms {
-				k.Clear()
-			}
-		}()
-
-		var exactMatches []bwapi.CipherResponse
-		var ciMatches []bwapi.CipherResponse
-		for _, c := range rawCiphers {
-			key, kerr := resolveBatchCipherKey(c, userSym, orgSecs, orgSyms)
-			if kerr != nil {
-				continue
-			}
-			cKey, perr := perCipherKey(c, key)
-			if perr != nil {
-				continue
-			}
-			effKey := key
-			if cKey != nil {
-				effKey = cKey
-			}
-			name, nerr := bwcrypto.DecryptString(c.Name, effKey)
-			if cKey != nil {
-				cKey.Clear()
-			}
-			if nerr != nil {
-				continue
-			}
-			if name == q {
-				exactMatches = append(exactMatches, c)
-			} else if strings.EqualFold(name, q) {
-				ciMatches = append(ciMatches, c)
-			}
-		}
-		switch {
-		case len(exactMatches) == 1:
-			return matchRes{cipher: exactMatches[0]}, nil
-		case len(exactMatches) > 1:
-			return matchRes{err: fmt.Errorf("%w: %d items named %q (specify item ID)", ErrAmbiguousItem, len(exactMatches), q)}, nil
-		case len(ciMatches) == 1:
-			return matchRes{cipher: ciMatches[0]}, nil
-		case len(ciMatches) > 1:
-			return matchRes{err: fmt.Errorf("%w: %d items match %q (specify item ID)", ErrAmbiguousItem, len(ciMatches), q)}, nil
-		default:
-			return matchRes{err: ErrItemNotFound}, nil
-		}
+		cipher, merr := findCipherByName(q, rawCiphers, userPlain, orgSecs)
+		return matchRes{cipher: cipher, err: merr}, nil
 	})
 	if err != nil {
 		return bwapi.CipherResponse{}, err
@@ -594,8 +558,70 @@ func (v *Vault) findCipher(query string) (bwapi.CipherResponse, error) {
 	return res.cipher, nil
 }
 
+func findCipherByName(q string, rawCiphers []bwapi.CipherResponse, userPlain []byte, orgSecs map[string]*memsec.Secret) (bwapi.CipherResponse, error) {
+	userSym, err := bwcrypto.ParseSymKey(userPlain)
+	if err != nil {
+		return bwapi.CipherResponse{}, err
+	}
+	defer userSym.Clear()
+
+	orgSyms := make(map[string]*bwcrypto.SymKey)
+	defer func() {
+		for _, k := range orgSyms {
+			k.Clear()
+		}
+	}()
+
+	var exactMatches []bwapi.CipherResponse
+	var ciMatches []bwapi.CipherResponse
+	for i := range rawCiphers {
+		c := &rawCiphers[i]
+		name, ok := decryptCipherName(c, userSym, orgSecs, orgSyms)
+		if !ok {
+			continue
+		}
+		if name == q {
+			exactMatches = append(exactMatches, *c)
+		} else if strings.EqualFold(name, q) {
+			ciMatches = append(ciMatches, *c)
+		}
+	}
+	switch {
+	case len(exactMatches) == 1:
+		return exactMatches[0], nil
+	case len(exactMatches) > 1:
+		return bwapi.CipherResponse{}, fmt.Errorf("%w: %d items named %q (specify item ID)", ErrAmbiguousItem, len(exactMatches), q)
+	case len(ciMatches) == 1:
+		return ciMatches[0], nil
+	case len(ciMatches) > 1:
+		return bwapi.CipherResponse{}, fmt.Errorf("%w: %d items match %q (specify item ID)", ErrAmbiguousItem, len(ciMatches), q)
+	default:
+		return bwapi.CipherResponse{}, ErrItemNotFound
+	}
+}
+
+func decryptCipherName(
+	c *bwapi.CipherResponse,
+	userSym *bwcrypto.SymKey,
+	orgSecs map[string]*memsec.Secret,
+	orgSyms map[string]*bwcrypto.SymKey,
+) (string, bool) {
+	key, kerr := resolveBatchCipherKey(c, userSym, orgSecs, orgSyms)
+	if kerr != nil {
+		return "", false
+	}
+	effKey, cleanup, perr := resolveCipherKey(c, key)
+	if perr != nil {
+		return "", false
+	}
+	defer cleanup()
+
+	name, nerr := bwcrypto.DecryptString(c.Name, effKey)
+	return name, nerr == nil
+}
+
 func resolveBatchCipherKey(
-	c bwapi.CipherResponse,
+	c *bwapi.CipherResponse,
 	userSym *bwcrypto.SymKey,
 	orgSecs map[string]*memsec.Secret,
 	orgSyms map[string]*bwcrypto.SymKey,
@@ -610,9 +636,7 @@ func resolveBatchCipherKey(
 	if !ok || sec == nil {
 		return nil, fmt.Errorf("missing key for organization %s", c.OrganizationID)
 	}
-	sym, err := sec.OpenDo(func(plain []byte) (*bwcrypto.SymKey, error) {
-		return bwcrypto.ParseSymKey(plain)
-	})
+	sym, err := sec.OpenDo(bwcrypto.ParseSymKey)
 	if err != nil {
 		return nil, err
 	}
@@ -620,28 +644,28 @@ func resolveBatchCipherKey(
 	return sym, nil
 }
 
-func perCipherKey(c bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bwcrypto.SymKey, error) {
+func resolveCipherKey(c *bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bwcrypto.SymKey, func(), error) {
 	if c.Key == "" {
-		return nil, nil
+		return baseKey, func() {}, nil
 	}
 	rawKey, err := bwcrypto.DecryptSym(c.Key, baseKey)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer memsec.WipeBytes(rawKey)
-	return bwcrypto.ParseSymKey(rawKey)
+	sym, err := bwcrypto.ParseSymKey(rawKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sym, sym.Clear, nil
 }
 
-func decryptCipherDetail(c bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bitwardenv1.ItemDetail, error) {
-	key := baseKey
-	cKey, err := perCipherKey(c, baseKey)
+func decryptCipherDetail(c *bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bitwardenv1.ItemDetail, error) {
+	key, cleanup, err := resolveCipherKey(c, baseKey)
 	if err != nil {
 		return nil, fmt.Errorf("vault: decrypt per-cipher key: %w", err)
 	}
-	if cKey != nil {
-		defer cKey.Clear()
-		key = cKey
-	}
+	defer cleanup()
 
 	name, err := bwcrypto.DecryptString(c.Name, key)
 	if err != nil {
@@ -655,7 +679,7 @@ func decryptCipherDetail(c bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bit
 	detail := &bitwardenv1.ItemDetail{
 		Id:             c.ID,
 		Name:           name,
-		Type:           bitwardenv1.CipherType(c.Type),
+		Type:           bitwardenv1.CipherType(clampInt32(c.Type)),
 		FolderId:       c.FolderID,
 		OrganizationId: c.OrganizationID,
 		Favorite:       c.Favorite,
@@ -663,133 +687,167 @@ func decryptCipherDetail(c bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bit
 		RevisionDate:   c.RevisionDate,
 	}
 
-	if c.Login != nil {
-		username, err := bwcrypto.DecryptString(c.Login.Username, key)
-		if err != nil {
-			return nil, err
-		}
-		password, err := bwcrypto.DecryptString(c.Login.Password, key)
-		if err != nil {
-			return nil, err
-		}
-		totp, err := bwcrypto.DecryptString(c.Login.Totp, key)
-		if err != nil {
-			return nil, err
-		}
-		uris := make([]*bitwardenv1.LoginUri, 0, len(c.Login.Uris))
-		for _, u := range c.Login.Uris {
-			decURI, err := bwcrypto.DecryptString(u.URI, key)
-			if err != nil {
-				return nil, err
-			}
-			var m int32
-			if u.Match != nil {
-				m = int32(*u.Match)
-			}
-			uris = append(uris, &bitwardenv1.LoginUri{
-				Uri:   decURI,
-				Match: m,
-			})
-		}
-		detail.Login = &bitwardenv1.LoginData{
-			Username: username,
-			Password: password,
-			Totp:     totp,
-			Uris:     uris,
-		}
+	if detail.Login, err = decryptLoginDetail(c.Login, key); err != nil {
+		return nil, err
 	}
-
-	if c.Card != nil {
-		card := &bitwardenv1.CardData{}
-		var derr error
-		if card.CardholderName, derr = bwcrypto.DecryptString(c.Card.CardholderName, key); derr != nil {
-			return nil, derr
-		}
-		if card.Brand, derr = bwcrypto.DecryptString(c.Card.Brand, key); derr != nil {
-			return nil, derr
-		}
-		if card.Number, derr = bwcrypto.DecryptString(c.Card.Number, key); derr != nil {
-			return nil, derr
-		}
-		if card.ExpMonth, derr = bwcrypto.DecryptString(c.Card.ExpMonth, key); derr != nil {
-			return nil, derr
-		}
-		if card.ExpYear, derr = bwcrypto.DecryptString(c.Card.ExpYear, key); derr != nil {
-			return nil, derr
-		}
-		if card.Code, derr = bwcrypto.DecryptString(c.Card.Code, key); derr != nil {
-			return nil, derr
-		}
-		detail.Card = card
+	if detail.Card, err = decryptCardDetail(c.Card, key); err != nil {
+		return nil, err
 	}
-
-	if c.Identity != nil {
-		id := &bitwardenv1.IdentityData{}
-		pairs := []struct {
-			src string
-			dst *string
-		}{
-			{c.Identity.Title, &id.Title},
-			{c.Identity.FirstName, &id.FirstName},
-			{c.Identity.MiddleName, &id.MiddleName},
-			{c.Identity.LastName, &id.LastName},
-			{c.Identity.Username, &id.Username},
-			{c.Identity.Company, &id.Company},
-			{c.Identity.Email, &id.Email},
-			{c.Identity.Phone, &id.Phone},
-			{c.Identity.Address1, &id.Address1},
-			{c.Identity.Address2, &id.Address2},
-			{c.Identity.Address3, &id.Address3},
-			{c.Identity.City, &id.City},
-			{c.Identity.State, &id.State},
-			{c.Identity.PostalCode, &id.PostalCode},
-			{c.Identity.Country, &id.Country},
-			{c.Identity.SSN, &id.Ssn},
-			{c.Identity.PassportNumber, &id.PassportNumber},
-			{c.Identity.LicenseNumber, &id.LicenseNumber},
-		}
-		for _, p := range pairs {
-			val, derr := bwcrypto.DecryptString(p.src, key)
-			if derr != nil {
-				return nil, derr
-			}
-			*p.dst = val
-		}
-		detail.Identity = id
+	if detail.Identity, err = decryptIdentityDetail(c.Identity, key); err != nil {
+		return nil, err
 	}
-
-	if c.SshKey != nil {
-		sk := &bitwardenv1.SshKeyData{}
-		var derr error
-		if sk.PrivateKey, derr = bwcrypto.DecryptString(c.SshKey.PrivateKey, key); derr != nil {
-			return nil, derr
-		}
-		if sk.PublicKey, derr = bwcrypto.DecryptString(c.SshKey.PublicKey, key); derr != nil {
-			return nil, derr
-		}
-		if sk.KeyFingerprint, derr = bwcrypto.DecryptString(c.SshKey.KeyFingerprint, key); derr != nil {
-			return nil, derr
-		}
-		detail.SshKey = sk
+	if detail.SshKey, err = decryptSSHKeyDetail(c.SSHKey, key); err != nil {
+		return nil, err
 	}
+	if detail.Fields, err = decryptCustomFieldsDetail(c.Fields, key); err != nil {
+		return nil, err
+	}
+	return detail, nil
+}
 
-	for _, f := range c.Fields {
-		fn, derr := bwcrypto.DecryptString(f.Name, key)
-		if derr != nil {
-			return nil, derr
+func decryptLoginDetail(src *bwapi.LoginAPI, key *bwcrypto.SymKey) (*bitwardenv1.LoginData, error) {
+	if src == nil {
+		return nil, nil //nolint:nilnil // Absent sub-object maps to nil proto LoginData.
+	}
+	username, err := bwcrypto.DecryptString(src.Username, key)
+	if err != nil {
+		return nil, err
+	}
+	password, err := bwcrypto.DecryptString(src.Password, key)
+	if err != nil {
+		return nil, err
+	}
+	totp, err := bwcrypto.DecryptString(src.Totp, key)
+	if err != nil {
+		return nil, err
+	}
+	uris := make([]*bitwardenv1.LoginUri, 0, len(src.Uris))
+	for _, u := range src.Uris {
+		decURI, uerr := bwcrypto.DecryptString(u.URI, key)
+		if uerr != nil {
+			return nil, uerr
 		}
-		fv, derr := bwcrypto.DecryptString(f.Value, key)
-		if derr != nil {
-			return nil, derr
+		var m int32
+		if u.Match != nil {
+			m = clampInt32(*u.Match)
 		}
-		detail.Fields = append(detail.Fields, &bitwardenv1.CustomField{
-			Name:  fn,
-			Value: fv,
-			Type:  int32(f.Type),
+		uris = append(uris, &bitwardenv1.LoginUri{
+			Uri:   decURI,
+			Match: m,
 		})
 	}
+	return &bitwardenv1.LoginData{
+		Username: username,
+		Password: password,
+		Totp:     totp,
+		Uris:     uris,
+	}, nil
+}
 
-	return detail, nil
+func decryptCardDetail(src *bwapi.CardAPI, key *bwcrypto.SymKey) (*bitwardenv1.CardData, error) {
+	if src == nil {
+		return nil, nil //nolint:nilnil // Absent sub-object maps to nil proto CardData.
+	}
+	card := &bitwardenv1.CardData{}
+	var err error
+	if card.CardholderName, err = bwcrypto.DecryptString(src.CardholderName, key); err != nil {
+		return nil, err
+	}
+	if card.Brand, err = bwcrypto.DecryptString(src.Brand, key); err != nil {
+		return nil, err
+	}
+	if card.Number, err = bwcrypto.DecryptString(src.Number, key); err != nil {
+		return nil, err
+	}
+	if card.ExpMonth, err = bwcrypto.DecryptString(src.ExpMonth, key); err != nil {
+		return nil, err
+	}
+	if card.ExpYear, err = bwcrypto.DecryptString(src.ExpYear, key); err != nil {
+		return nil, err
+	}
+	if card.Code, err = bwcrypto.DecryptString(src.Code, key); err != nil {
+		return nil, err
+	}
+	return card, nil
+}
+
+func decryptIdentityDetail(src *bwapi.IdentityAPI, key *bwcrypto.SymKey) (*bitwardenv1.IdentityData, error) {
+	if src == nil {
+		return nil, nil //nolint:nilnil // Absent sub-object maps to nil proto IdentityData.
+	}
+	id := &bitwardenv1.IdentityData{}
+	pairs := []struct {
+		src string
+		dst *string
+	}{
+		{src.Title, &id.Title},
+		{src.FirstName, &id.FirstName},
+		{src.MiddleName, &id.MiddleName},
+		{src.LastName, &id.LastName},
+		{src.Username, &id.Username},
+		{src.Company, &id.Company},
+		{src.Email, &id.Email},
+		{src.Phone, &id.Phone},
+		{src.Address1, &id.Address1},
+		{src.Address2, &id.Address2},
+		{src.Address3, &id.Address3},
+		{src.City, &id.City},
+		{src.State, &id.State},
+		{src.PostalCode, &id.PostalCode},
+		{src.Country, &id.Country},
+		{src.SSN, &id.Ssn},
+		{src.PassportNumber, &id.PassportNumber},
+		{src.LicenseNumber, &id.LicenseNumber},
+	}
+	for _, p := range pairs {
+		val, err := bwcrypto.DecryptString(p.src, key)
+		if err != nil {
+			return nil, err
+		}
+		*p.dst = val
+	}
+	return id, nil
+}
+
+func decryptSSHKeyDetail(src *bwapi.SSHKeyAPI, key *bwcrypto.SymKey) (*bitwardenv1.SshKeyData, error) {
+	if src == nil {
+		return nil, nil //nolint:nilnil // Absent sub-object maps to nil proto SshKeyData.
+	}
+	sk := &bitwardenv1.SshKeyData{}
+	var err error
+	if sk.PrivateKey, err = bwcrypto.DecryptString(src.PrivateKey, key); err != nil {
+		return nil, err
+	}
+	if sk.PublicKey, err = bwcrypto.DecryptString(src.PublicKey, key); err != nil {
+		return nil, err
+	}
+	if sk.KeyFingerprint, err = bwcrypto.DecryptString(src.KeyFingerprint, key); err != nil {
+		return nil, err
+	}
+	return sk, nil
+}
+
+func decryptCustomFieldsDetail(fields []bwapi.FieldAPI, key *bwcrypto.SymKey) ([]*bitwardenv1.CustomField, error) {
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	out := make([]*bitwardenv1.CustomField, 0, len(fields))
+	for _, f := range fields {
+		fn, err := bwcrypto.DecryptString(f.Name, key)
+		if err != nil {
+			return nil, err
+		}
+		fv, err := bwcrypto.DecryptString(f.Value, key)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, &bitwardenv1.CustomField{
+			Name:  fn,
+			Value: fv,
+			Type:  clampInt32(f.Type),
+		})
+	}
+	return out, nil
 }
 
 func matchesSearch(name, username string, uris []string, search string) bool {

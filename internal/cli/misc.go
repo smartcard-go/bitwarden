@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"runtime"
+	"strconv"
 
 	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/smartcard-go/clikit/sheet"
@@ -68,7 +69,7 @@ func (a *App) configCmd() *cobra.Command {
 			}
 			s.Row("Timeout", a.Config.Timeout.String())
 			s.Row("Copy TTL", a.Config.CopyTTL.String())
-			s.Row("Auto-unlock", fmt.Sprintf("%v", a.Config.AutoUnlock))
+			s.Row("Auto-unlock", strconv.FormatBool(a.Config.AutoUnlock))
 			return s.Flush()
 		},
 	})
@@ -131,6 +132,7 @@ func (a *App) wireCompletions(root *cobra.Command) {
 }
 
 func attachExamples(root *cobra.Command) {
+	//nolint:gosec // CLI usage examples, not real credentials.
 	examples := map[string]string{
 		"status":              "bitwarden-client status\nbitwarden-client status -o json\nbitwarden-client status -o yaml",
 		"login":               "bitwarden-client login --email alice@example.com\nbitwarden-client login --auth-method fido",

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -208,7 +209,7 @@ func (c *Client) applyCommonHeaders(h http.Header, opts []RequestOption) {
 	}
 }
 
-func (c *Client) doRaw(req *http.Request) ([]byte, int, error) {
+func (c *Client) doRaw(req *http.Request) (body []byte, status int, err error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("bwapi: http request failed: %w", err)
@@ -337,7 +338,10 @@ type WebAuthnLoginInput struct {
 }
 
 // TokenWebAuthn authenticates using a signed WebAuthn assertion (without PRF secrets).
-func (c *Client) TokenWebAuthn(ctx context.Context, in WebAuthnLoginInput) (*TokenResponse, error) {
+func (c *Client) TokenWebAuthn(ctx context.Context, in *WebAuthnLoginInput) (*TokenResponse, error) {
+	if in == nil {
+		return nil, errors.New("bwapi: nil webauthn login input")
+	}
 	rawResp, err := json.Marshal(in.DeviceResponse)
 	if err != nil {
 		return nil, fmt.Errorf("bwapi: marshal webauthn deviceResponse: %w", err)
@@ -379,7 +383,7 @@ func (c *Client) Sync(ctx context.Context, accessToken string) (*SyncResponse, e
 // RevisionDate fetches the account's current vault revision timestamp from Bitwarden.
 // It accepts either a JSON integer (Unix milliseconds) or quoted timestamp string.
 func (c *Client) RevisionDate(ctx context.Context, accessToken string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoints.API+"/accounts/revision-date", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoints.API+"/accounts/revision-date", http.NoBody)
 	if err != nil {
 		return "", fmt.Errorf("bwapi: build request: %w", err)
 	}

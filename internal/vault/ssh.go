@@ -6,13 +6,15 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/smartcard-go/daemonkit/memsec"
 
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // SSHKeyEntry represents a decrypted Bitwarden SSH Key (Type 5) public metadata entry.
@@ -36,16 +38,15 @@ func (v *Vault) ListSSHKeys() ([]SSHKeyEntry, error) {
 		return nil, ErrLocked
 	}
 	var sshCiphers []bwapi.CipherResponse
-	for _, c := range v.rawCiphers {
-		if c.Type == int(bitwardenv1.CipherType_CIPHER_TYPE_SSH_KEY) && c.SshKey != nil && c.SshKey.PublicKey != "" {
-			sshCiphers = append(sshCiphers, c)
+	for i := range v.rawCiphers {
+		c := &v.rawCiphers[i]
+		if c.Type == int(bitwardenv1.CipherType_CIPHER_TYPE_SSH_KEY) && c.SSHKey != nil && c.SSHKey.PublicKey != "" {
+			sshCiphers = append(sshCiphers, *c)
 		}
 	}
 	userSec := v.userSymKey
 	orgSecs := make(map[string]*memsec.Secret, len(v.orgKeys))
-	for k, s := range v.orgKeys {
-		orgSecs[k] = s
-	}
+	maps.Copy(orgSecs, v.orgKeys)
 	v.resetIdleTimerLocked()
 	v.mu.Unlock()
 
@@ -68,45 +69,50 @@ func (v *Vault) ListSSHKeys() ([]SSHKeyEntry, error) {
 		}()
 
 		out := make([]SSHKeyEntry, 0, len(sshCiphers))
-		for _, c := range sshCiphers {
-			baseKey, kerr := resolveBatchCipherKey(c, userSym, orgSecs, orgSyms)
-			if kerr != nil {
-				continue
+		for i := range sshCiphers {
+			if entry, ok := decryptSSHKeyEntry(&sshCiphers[i], userSym, orgSecs, orgSyms); ok {
+				out = append(out, entry)
 			}
-			cKey, perr := perCipherKey(c, baseKey)
-			if perr != nil {
-				continue
-			}
-			effKey := baseKey
-			if cKey != nil {
-				effKey = cKey
-			}
-
-			name, _ := bwcrypto.DecryptString(c.Name, effKey)
-			pubStr, pubErr := bwcrypto.DecryptString(c.SshKey.PublicKey, effKey)
-			fp, _ := bwcrypto.DecryptString(c.SshKey.KeyFingerprint, effKey)
-			if cKey != nil {
-				cKey.Clear()
-			}
-			if pubErr != nil || pubStr == "" {
-				continue
-			}
-			parsed, _, _, _, parseErr := ssh.ParseAuthorizedKey([]byte(pubStr))
-			if parseErr != nil {
-				continue
-			}
-			if fp == "" {
-				fp = ssh.FingerprintSHA256(parsed)
-			}
-			out = append(out, SSHKeyEntry{
-				CipherID:    c.ID,
-				Name:        name,
-				Fingerprint: fp,
-				PublicKey:   parsed,
-			})
 		}
 		return out, nil
 	})
+}
+
+func decryptSSHKeyEntry(
+	c *bwapi.CipherResponse,
+	userSym *bwcrypto.SymKey,
+	orgSecs map[string]*memsec.Secret,
+	orgSyms map[string]*bwcrypto.SymKey,
+) (SSHKeyEntry, bool) {
+	baseKey, kerr := resolveBatchCipherKey(c, userSym, orgSecs, orgSyms)
+	if kerr != nil {
+		return SSHKeyEntry{}, false
+	}
+	effKey, cleanup, perr := resolveCipherKey(c, baseKey)
+	if perr != nil {
+		return SSHKeyEntry{}, false
+	}
+	defer cleanup()
+
+	name, _ := bwcrypto.DecryptString(c.Name, effKey)
+	pubStr, pubErr := bwcrypto.DecryptString(c.SSHKey.PublicKey, effKey)
+	fp, _ := bwcrypto.DecryptString(c.SSHKey.KeyFingerprint, effKey)
+	if pubErr != nil || pubStr == "" {
+		return SSHKeyEntry{}, false
+	}
+	parsed, _, _, _, parseErr := ssh.ParseAuthorizedKey([]byte(pubStr))
+	if parseErr != nil {
+		return SSHKeyEntry{}, false
+	}
+	if fp == "" {
+		fp = ssh.FingerprintSHA256(parsed)
+	}
+	return SSHKeyEntry{
+		CipherID:    c.ID,
+		Name:        name,
+		Fingerprint: fp,
+		PublicKey:   parsed,
+	}, true
 }
 
 // SignSSH signs data using the Bitwarden Type 5 SSH private key matching pub.
@@ -143,23 +149,19 @@ func (v *Vault) SignSSHWithEntry(_ context.Context, pub ssh.PublicKey, data []by
 	if err != nil {
 		return nil, matched, err
 	}
-	if raw.SshKey == nil || raw.SshKey.PrivateKey == "" {
+	if raw.SSHKey == nil || raw.SSHKey.PrivateKey == "" {
 		return nil, matched, fmt.Errorf("%w: SSH cipher %s has no private key", ErrFieldNotFound, matched.CipherID)
 	}
 
 	defer memsec.PurgeSecretHeap()
 	sig, err := v.WithSymKey(raw.OrganizationID, func(baseKey *bwcrypto.SymKey) (*ssh.Signature, error) {
-		key := baseKey
-		cKey, err := perCipherKey(raw, baseKey)
+		key, cleanup, err := resolveCipherKey(&raw, baseKey)
 		if err != nil {
 			return nil, fmt.Errorf("vault: decrypt per-cipher key: %w", err)
 		}
-		if cKey != nil {
-			defer cKey.Clear()
-			key = cKey
-		}
+		defer cleanup()
 
-		pemBytes, err := bwcrypto.DecryptSym(raw.SshKey.PrivateKey, key)
+		pemBytes, err := bwcrypto.DecryptSym(raw.SSHKey.PrivateKey, key)
 		if err != nil {
 			return nil, fmt.Errorf("vault: decrypt SSH private key: %w", err)
 		}

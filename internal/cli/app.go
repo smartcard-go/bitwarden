@@ -24,12 +24,13 @@ import (
 	"github.com/smartcard-go/clikit/termio"
 	"github.com/spf13/cobra"
 
-	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
-	"github.com/smartcard-go/bitwarden/internal/config"
 	"github.com/smartcard-go/clikit/logging"
 	"github.com/smartcard-go/daemonkit/ipc"
 	"github.com/smartcard-go/daemonkit/memsec"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
+	"github.com/smartcard-go/bitwarden/internal/config"
 )
 
 // App holds runtime configuration, I/O streams, prompt hooks, and RPC transport
@@ -96,23 +97,21 @@ func Main(args []string, version, commit string) int {
 
 // Run executes args against a root command built from a, returning any error.
 func (a *App) Run(ctx context.Context, args []string) error {
-	return cobrax.Execute(ctx, a.rootCmd(), args, a.Err)
+	return cobrax.Execute(ctx, a.rootCmd(), args, a.Err) //nolint:contextcheck // cobrax.Execute injects ctx into cobra cmd.Context() for subcommands.
 }
 
 type exitCodeError struct {
 	code int
 }
 
-func (e *exitCodeError) Error() string { return "" }
+func (*exitCodeError) Error() string { return "" }
 
 func classifyError(err error) (int, bool) {
 	if ece, ok := errors.AsType[*exitCodeError](err); ok {
 		return ece.code, true
 	}
 	switch connect.CodeOf(err) {
-	case connect.CodeUnauthenticated, connect.CodePermissionDenied:
-		return clierr.ExitAuth, true
-	case connect.CodeFailedPrecondition:
+	case connect.CodeUnauthenticated, connect.CodePermissionDenied, connect.CodeFailedPrecondition:
 		return clierr.ExitAuth, true
 	case connect.CodeInvalidArgument:
 		return clierr.ExitUsage, true
@@ -122,8 +121,9 @@ func classifyError(err error) (int, bool) {
 			return clierr.ExitNoCard, true
 		}
 		return clierr.ExitError, true
+	default:
+		return 0, false
 	}
-	return 0, false
 }
 
 func (a *App) rootCmd() *cobra.Command {
@@ -269,11 +269,13 @@ func (a *App) wrapRPCError(err error) error {
 			`not logged in — run "bitwarden-client login"`,
 			err,
 		)
+	default:
+		return err
 	}
 	return err
 }
 
-func withAutoUnlock[T any](a *App, parent context.Context, fn func(context.Context) (T, error)) (T, error) {
+func withAutoUnlock[T any](parent context.Context, a *App, fn func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := a.rpcContext(parent)
 	res, err := fn(ctx)
 	cancel()
@@ -336,7 +338,7 @@ func (a *App) defaultAskLine(prompt string) (string, error) {
 	}
 	reader := bufio.NewReader(a.In)
 	line, err := reader.ReadString('\n')
-	if err != nil && len(line) == 0 {
+	if err != nil && line == "" {
 		return "", err
 	}
 	return strings.TrimSpace(line), nil

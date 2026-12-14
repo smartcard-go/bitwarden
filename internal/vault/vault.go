@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"sync"
@@ -14,11 +15,12 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/smartcard-go/daemonkit/ipc"
+	"github.com/smartcard-go/daemonkit/memsec"
+
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
-	"github.com/smartcard-go/daemonkit/ipc"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 var (
@@ -156,7 +158,10 @@ type Vault struct {
 }
 
 // New constructs a new logged-out Vault.
-func New(opts Options) *Vault {
+func New(opts *Options) *Vault {
+	if opts == nil {
+		opts = &Options{}
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -266,9 +271,9 @@ func (v *Vault) Status(caller ipc.PeerCred) *bitwardenv1.AuthStatus {
 		Email:       v.email,
 		ServerUrl:   v.endpoints.Vault,
 		AuthMethod:  v.authMethod,
-		ItemCount:   int32(len(v.rawCiphers)),
-		FolderCount: int32(len(v.rawFolders)),
-		ServerPid:   int32(os.Getpid()),
+		ItemCount:   clampInt32(len(v.rawCiphers)),
+		FolderCount: clampInt32(len(v.rawFolders)),
+		ServerPid:   clampInt32(os.Getpid()),
 		Caller:      peerToProto(caller),
 	}
 	if !v.lastSync.IsZero() {
@@ -280,6 +285,16 @@ func (v *Vault) Status(caller ipc.PeerCred) *bitwardenv1.AuthStatus {
 		}
 	}
 	return st
+}
+
+func clampInt32(n int) int32 {
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(n)
 }
 
 func peerToProto(p ipc.PeerCred) *bitwardenv1.PeerInfo {

@@ -27,7 +27,7 @@ func (a *App) syncCmd() *cobra.Command {
 		Short: "synchronize encrypted vault data from Bitwarden",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.SyncResponse, error) {
+			resp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.SyncResponse, error) {
 				_, vc := a.clients()
 				return vc.Sync(ctx, &bitwardenv1.SyncRequest{Force: force})
 			})
@@ -83,7 +83,7 @@ type itemDetailJSON struct {
 	Login          *loginDetailJSON    `json:"login,omitempty" yaml:"login,omitempty"`
 	Card           *cardDetailJSON     `json:"card,omitempty" yaml:"card,omitempty"`
 	Identity       *identityDetailJSON `json:"identity,omitempty" yaml:"identity,omitempty"`
-	SshKey         *sshKeyDetailJSON   `json:"ssh_key,omitempty" yaml:"ssh_key,omitempty"`
+	SSHKey         *sshKeyDetailJSON   `json:"ssh_key,omitempty" yaml:"ssh_key,omitempty"`
 	Fields         []customFieldJSON   `json:"fields,omitempty" yaml:"fields,omitempty"`
 	RevisionDate   string              `json:"revision_date,omitempty" yaml:"revision_date,omitempty"`
 }
@@ -192,7 +192,7 @@ func (a *App) itemListCmd() *cobra.Command {
 }
 
 func (a *App) runListItems(cmd *cobra.Command, req *bitwardenv1.ListItemsRequest) error {
-	resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.ListItemsResponse, error) {
+	resp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.ListItemsResponse, error) {
 		_, vc := a.clients()
 		return vc.ListItems(ctx, req)
 	})
@@ -248,7 +248,7 @@ func (a *App) itemGetCmd() *cobra.Command {
 				return clierr.Usage("--copy requires --field (for example: -f password)")
 			}
 
-			resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.GetItemResponse, error) {
+			resp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.GetItemResponse, error) {
 				_, vc := a.clients()
 				return vc.GetItem(ctx, &bitwardenv1.GetItemRequest{Query: args[0]})
 			})
@@ -269,72 +269,7 @@ func (a *App) renderItemDetail(it *bitwardenv1.ItemDetail, showPassword bool) er
 		return nil
 	}
 	if a.isStructuredOutput() {
-		out := itemDetailJSON{
-			ID:             it.Id,
-			Name:           it.Name,
-			Type:           formatCipherType(it.Type),
-			FolderID:       it.FolderId,
-			FolderName:     it.FolderName,
-			OrganizationID: it.OrganizationId,
-			Favorite:       it.Favorite,
-			Notes:          it.Notes,
-			RevisionDate:   it.RevisionDate,
-		}
-		if it.Login != nil {
-			uris := make([]string, 0, len(it.Login.Uris))
-			for _, u := range it.Login.Uris {
-				uris = append(uris, u.Uri)
-			}
-			out.Login = &loginDetailJSON{
-				Username: it.Login.Username,
-				Password: it.Login.Password,
-				TOTP:     it.Login.Totp,
-				URIs:     uris,
-			}
-		}
-		if it.Card != nil {
-			out.Card = &cardDetailJSON{
-				CardholderName: it.Card.CardholderName,
-				Brand:          it.Card.Brand,
-				Number:         it.Card.Number,
-				ExpMonth:       it.Card.ExpMonth,
-				ExpYear:        it.Card.ExpYear,
-				Code:           it.Card.Code,
-			}
-		}
-		if it.Identity != nil {
-			out.Identity = &identityDetailJSON{
-				Title:          it.Identity.Title,
-				FirstName:      it.Identity.FirstName,
-				MiddleName:     it.Identity.MiddleName,
-				LastName:       it.Identity.LastName,
-				Username:       it.Identity.Username,
-				Company:        it.Identity.Company,
-				Email:          it.Identity.Email,
-				Phone:          it.Identity.Phone,
-				Address1:       it.Identity.Address1,
-				Address2:       it.Identity.Address2,
-				Address3:       it.Identity.Address3,
-				City:           it.Identity.City,
-				State:          it.Identity.State,
-				PostalCode:     it.Identity.PostalCode,
-				Country:        it.Identity.Country,
-				SSN:            it.Identity.Ssn,
-				PassportNumber: it.Identity.PassportNumber,
-				LicenseNumber:  it.Identity.LicenseNumber,
-			}
-		}
-		if it.SshKey != nil {
-			out.SshKey = &sshKeyDetailJSON{
-				PrivateKey:  it.SshKey.PrivateKey,
-				PublicKey:   it.SshKey.PublicKey,
-				Fingerprint: it.SshKey.KeyFingerprint,
-			}
-		}
-		for _, f := range it.Fields {
-			out.Fields = append(out.Fields, customFieldJSON{Name: f.Name, Value: f.Value, Type: f.Type})
-		}
-		return a.WriteOutput(out)
+		return a.WriteOutput(buildItemDetailJSON(it))
 	}
 
 	s := sheet.New(a.Out)
@@ -346,97 +281,10 @@ func (a *App) renderItemDetail(it *bitwardenv1.ItemDetail, showPassword bool) er
 	} else if it.FolderId != "" {
 		s.Row("Folder", it.FolderId)
 	}
-	if it.Login != nil {
-		s.Section("Login")
-		if it.Login.Username != "" {
-			s.Row("Username", it.Login.Username)
-		}
-		if it.Login.Password != "" {
-			pw := "••••••••"
-			if showPassword {
-				pw = it.Login.Password
-			}
-			s.Row("Password", pw)
-		}
-		if it.Login.Totp != "" {
-			s.Row("TOTP", "configured")
-		}
-		for _, u := range it.Login.Uris {
-			s.Row("URI", u.Uri)
-		}
-	}
-	if it.Card != nil {
-		s.Section("Card")
-		if it.Card.CardholderName != "" {
-			s.Row("Cardholder", it.Card.CardholderName)
-		}
-		if it.Card.Brand != "" {
-			s.Row("Brand", it.Card.Brand)
-		}
-		if it.Card.Number != "" {
-			num := it.Card.Number
-			if !showPassword && len(num) > 4 {
-				num = "•••• " + num[len(num)-4:]
-			}
-			s.Row("Number", num)
-		}
-		if it.Card.ExpMonth != "" || it.Card.ExpYear != "" {
-			s.Row("Expires", it.Card.ExpMonth+"/"+it.Card.ExpYear)
-		}
-	}
-	if it.Identity != nil {
-		s.Section("Identity")
-		maskVal := func(v string) string {
-			if showPassword || v == "" {
-				return v
-			}
-			return "••••••••"
-		}
-		idRows := []struct {
-			label string
-			val   string
-		}{
-			{"Title", it.Identity.Title},
-			{"First name", it.Identity.FirstName},
-			{"Middle name", it.Identity.MiddleName},
-			{"Last name", it.Identity.LastName},
-			{"Username", it.Identity.Username},
-			{"Company", it.Identity.Company},
-			{"Email", it.Identity.Email},
-			{"Phone", it.Identity.Phone},
-			{"Address 1", it.Identity.Address1},
-			{"Address 2", it.Identity.Address2},
-			{"Address 3", it.Identity.Address3},
-			{"City", it.Identity.City},
-			{"State", it.Identity.State},
-			{"Postal code", it.Identity.PostalCode},
-			{"Country", it.Identity.Country},
-			{"SSN", maskVal(it.Identity.Ssn)},
-			{"Passport number", maskVal(it.Identity.PassportNumber)},
-			{"License number", maskVal(it.Identity.LicenseNumber)},
-		}
-		for _, r := range idRows {
-			if r.val != "" {
-				s.Row(r.label, r.val)
-			}
-		}
-	}
-	if it.SshKey != nil {
-		s.Section("SSH Key")
-		if it.SshKey.KeyFingerprint != "" {
-			s.Row("Fingerprint", it.SshKey.KeyFingerprint)
-		}
-		if it.SshKey.PublicKey != "" {
-			s.Row("Public key", it.SshKey.PublicKey)
-		}
-		if it.SshKey.PrivateKey != "" {
-			pk := "••••••••"
-			if showPassword {
-				pk = it.SshKey.PrivateKey
-			}
-			s.Row("Private key", pk)
-		}
-	}
+	renderLoginSection(s, it.Login, showPassword)
+	renderCardSection(s, it.Card, showPassword)
+	renderIdentitySection(s, it.Identity, showPassword)
+	renderSSHKeySection(s, it.SshKey, showPassword)
 	if it.Notes != "" {
 		s.Section("Notes")
 		s.Row("Notes", it.Notes)
@@ -454,8 +302,180 @@ func (a *App) renderItemDetail(it *bitwardenv1.ItemDetail, showPassword bool) er
 	return s.Flush()
 }
 
+func buildItemDetailJSON(it *bitwardenv1.ItemDetail) itemDetailJSON {
+	out := itemDetailJSON{
+		ID:             it.Id,
+		Name:           it.Name,
+		Type:           formatCipherType(it.Type),
+		FolderID:       it.FolderId,
+		FolderName:     it.FolderName,
+		OrganizationID: it.OrganizationId,
+		Favorite:       it.Favorite,
+		Notes:          it.Notes,
+		RevisionDate:   it.RevisionDate,
+	}
+	if it.Login != nil {
+		uris := make([]string, 0, len(it.Login.Uris))
+		for _, u := range it.Login.Uris {
+			uris = append(uris, u.Uri)
+		}
+		out.Login = &loginDetailJSON{
+			Username: it.Login.Username,
+			Password: it.Login.Password,
+			TOTP:     it.Login.Totp,
+			URIs:     uris,
+		}
+	}
+	if it.Card != nil {
+		out.Card = &cardDetailJSON{
+			CardholderName: it.Card.CardholderName,
+			Brand:          it.Card.Brand,
+			Number:         it.Card.Number,
+			ExpMonth:       it.Card.ExpMonth,
+			ExpYear:        it.Card.ExpYear,
+			Code:           it.Card.Code,
+		}
+	}
+	if it.Identity != nil {
+		out.Identity = &identityDetailJSON{
+			Title:          it.Identity.Title,
+			FirstName:      it.Identity.FirstName,
+			MiddleName:     it.Identity.MiddleName,
+			LastName:       it.Identity.LastName,
+			Username:       it.Identity.Username,
+			Company:        it.Identity.Company,
+			Email:          it.Identity.Email,
+			Phone:          it.Identity.Phone,
+			Address1:       it.Identity.Address1,
+			Address2:       it.Identity.Address2,
+			Address3:       it.Identity.Address3,
+			City:           it.Identity.City,
+			State:          it.Identity.State,
+			PostalCode:     it.Identity.PostalCode,
+			Country:        it.Identity.Country,
+			SSN:            it.Identity.Ssn,
+			PassportNumber: it.Identity.PassportNumber,
+			LicenseNumber:  it.Identity.LicenseNumber,
+		}
+	}
+	if it.SshKey != nil {
+		out.SSHKey = &sshKeyDetailJSON{
+			PrivateKey:  it.SshKey.PrivateKey,
+			PublicKey:   it.SshKey.PublicKey,
+			Fingerprint: it.SshKey.KeyFingerprint,
+		}
+	}
+	for _, f := range it.Fields {
+		out.Fields = append(out.Fields, customFieldJSON{Name: f.Name, Value: f.Value, Type: f.Type})
+	}
+	return out
+}
+
+func renderLoginSection(s *sheet.Sheet, login *bitwardenv1.LoginData, showPassword bool) {
+	if login == nil {
+		return
+	}
+	s.Section("Login")
+	if login.Username != "" {
+		s.Row("Username", login.Username)
+	}
+	if login.Password != "" {
+		masked := "••••••••"
+		if showPassword {
+			masked = login.Password
+		}
+		s.Row("Password", masked)
+	}
+	if login.Totp != "" {
+		s.Row("TOTP", "configured")
+	}
+	for _, u := range login.Uris {
+		s.Row("URI", u.Uri)
+	}
+}
+
+func renderCardSection(s *sheet.Sheet, card *bitwardenv1.CardData, showPassword bool) {
+	if card == nil {
+		return
+	}
+	s.Section("Card")
+	if card.CardholderName != "" {
+		s.Row("Cardholder", card.CardholderName)
+	}
+	if card.Brand != "" {
+		s.Row("Brand", card.Brand)
+	}
+	if card.Number != "" {
+		num := card.Number
+		if !showPassword && len(num) > 4 {
+			num = "•••• " + num[len(num)-4:]
+		}
+		s.Row("Number", num)
+	}
+	if card.ExpMonth != "" || card.ExpYear != "" {
+		s.Row("Expires", card.ExpMonth+"/"+card.ExpYear)
+	}
+}
+
+func renderIdentitySection(s *sheet.Sheet, id *bitwardenv1.IdentityData, showPassword bool) {
+	if id == nil {
+		return
+	}
+	s.Section("Identity")
+	maskVal := func(v string) string {
+		if showPassword || v == "" {
+			return v
+		}
+		return "••••••••"
+	}
+	for _, r := range []struct{ label, val string }{
+		{"Title", id.Title},
+		{"First name", id.FirstName},
+		{"Middle name", id.MiddleName},
+		{"Last name", id.LastName},
+		{"Username", id.Username},
+		{"Company", id.Company},
+		{"Email", id.Email},
+		{"Phone", id.Phone},
+		{"Address 1", id.Address1},
+		{"Address 2", id.Address2},
+		{"Address 3", id.Address3},
+		{"City", id.City},
+		{"State", id.State},
+		{"Postal code", id.PostalCode},
+		{"Country", id.Country},
+		{"SSN", maskVal(id.Ssn)},
+		{"Passport number", maskVal(id.PassportNumber)},
+		{"License number", maskVal(id.LicenseNumber)},
+	} {
+		if r.val != "" {
+			s.Row(r.label, r.val)
+		}
+	}
+}
+
+func renderSSHKeySection(s *sheet.Sheet, sk *bitwardenv1.SshKeyData, showPassword bool) {
+	if sk == nil {
+		return
+	}
+	s.Section("SSH Key")
+	if sk.KeyFingerprint != "" {
+		s.Row("Fingerprint", sk.KeyFingerprint)
+	}
+	if sk.PublicKey != "" {
+		s.Row("Public key", sk.PublicKey)
+	}
+	if sk.PrivateKey != "" {
+		pk := "••••••••"
+		if showPassword {
+			pk = sk.PrivateKey
+		}
+		s.Row("Private key", pk)
+	}
+}
+
 func (a *App) runGetItemField(cmd *cobra.Command, query, field string, copyClip bool) error {
-	resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.GetItemFieldResponse, error) {
+	resp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.GetItemFieldResponse, error) {
 		_, vc := a.clients()
 		return vc.GetItemField(ctx, &bitwardenv1.GetItemFieldRequest{
 			Query: query,
@@ -495,7 +515,7 @@ func (a *App) folderCmd() *cobra.Command {
 		Short: "list decrypted vault folders",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.ListFoldersResponse, error) {
+			resp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.ListFoldersResponse, error) {
 				_, vc := a.clients()
 				return vc.ListFolders(ctx, &bitwardenv1.ListFoldersRequest{})
 			})

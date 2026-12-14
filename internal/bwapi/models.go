@@ -108,7 +108,7 @@ type TokenResponse struct {
 	KdfMemory             *int                   `json:"KdfMemory"`
 	KdfParallelism        *int                   `json:"KdfParallelism"`
 	ForcePasswordReset    bool                   `json:"ForcePasswordReset"`
-	ApiUseKeyConnector    bool                   `json:"ApiUseKeyConnector"`
+	APIUseKeyConnector    bool                   `json:"ApiUseKeyConnector"`
 	UserDecryptionOptions *UserDecryptionOptions `json:"UserDecryptionOptions"`
 }
 
@@ -319,7 +319,7 @@ type CipherResponse struct {
 	SecureNote     *SecureNoteAPI `json:"SecureNote"`
 	Card           *CardAPI       `json:"Card"`
 	Identity       *IdentityAPI   `json:"Identity"`
-	SshKey         *SSHKeyAPI     `json:"SshKey"`
+	SSHKey         *SSHKeyAPI     `json:"SshKey"`
 	Fields         []FieldAPI     `json:"Fields"`
 }
 
@@ -401,7 +401,7 @@ type CipherRequest struct {
 	SecureNote     *SecureNoteAPI `json:"SecureNote,omitempty"`
 	Card           *CardAPI       `json:"Card,omitempty"`
 	Identity       *IdentityAPI   `json:"Identity,omitempty"`
-	SshKey         *SSHKeyAPI     `json:"SshKey,omitempty"`
+	SSHKey         *SSHKeyAPI     `json:"SshKey,omitempty"`
 	Fields         []FieldAPI     `json:"Fields,omitempty"`
 }
 
@@ -420,56 +420,80 @@ func parseWebAuthn2FAOptions(data map[string]map[string]any) *PublicKeyCredentia
 	}
 	var opts PublicKeyCredentialRequestOptions
 	for k, v := range raw {
-		switch strings.ToLower(k) {
-		case "challenge":
-			if s, ok := v.(string); ok {
-				opts.Challenge = s
-			}
-		case "rpid":
-			if s, ok := v.(string); ok {
-				opts.RPID = s
-			}
-		case "userverification":
-			if s, ok := v.(string); ok {
-				opts.UserVerification = s
-			}
-		case "timeout":
-			if f, ok := v.(float64); ok {
-				opts.Timeout = int(f)
-			}
-		case "allowcredentials":
-			if items, ok := v.([]any); ok {
-				for _, item := range items {
-					m, ok := item.(map[string]any)
-					if !ok {
-						continue
-					}
-					var desc PublicKeyCredentialDescriptor
-					for dk, dv := range m {
-						switch strings.ToLower(dk) {
-						case "type":
-							desc.Type, _ = dv.(string)
-						case "id":
-							desc.ID, _ = dv.(string)
-						case "transports":
-							if ts, ok := dv.([]any); ok {
-								for _, t := range ts {
-									if s, ok := t.(string); ok {
-										desc.Transports = append(desc.Transports, s)
-									}
-								}
-							}
-						}
-					}
-					if desc.ID != "" {
-						opts.AllowCredentials = append(opts.AllowCredentials, desc)
-					}
-				}
-			}
-		}
+		applyWebAuthn2FAField(&opts, k, v)
 	}
 	if opts.Challenge == "" {
 		return nil
 	}
 	return &opts
+}
+
+func applyWebAuthn2FAField(opts *PublicKeyCredentialRequestOptions, k string, v any) {
+	switch strings.ToLower(k) {
+	case "challenge":
+		if s, ok := v.(string); ok {
+			opts.Challenge = s
+		}
+	case "rpid":
+		if s, ok := v.(string); ok {
+			opts.RPID = s
+		}
+	case "userverification":
+		if s, ok := v.(string); ok {
+			opts.UserVerification = s
+		}
+	case "timeout":
+		if f, ok := v.(float64); ok {
+			opts.Timeout = int(f)
+		}
+	case "allowcredentials":
+		opts.AllowCredentials = parseAllowCredentials(v)
+	}
+}
+
+func parseAllowCredentials(v any) []PublicKeyCredentialDescriptor {
+	items, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	var out []PublicKeyCredentialDescriptor
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if desc := parseCredentialDescriptor(m); desc.ID != "" {
+			out = append(out, desc)
+		}
+	}
+	return out
+}
+
+func parseCredentialDescriptor(m map[string]any) PublicKeyCredentialDescriptor {
+	var desc PublicKeyCredentialDescriptor
+	for dk, dv := range m {
+		switch strings.ToLower(dk) {
+		case "type":
+			desc.Type, _ = dv.(string)
+		case "id":
+			desc.ID, _ = dv.(string)
+		case "transports":
+			desc.Transports = parseStringSlice(dv)
+		}
+	}
+	return desc
+}
+
+func parseStringSlice(v any) []string {
+	ts, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(ts))
+	for _, t := range ts {
+		if s, ok := t.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }

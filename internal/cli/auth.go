@@ -13,8 +13,9 @@ import (
 	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
 
-	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/daemonkit/memsec"
+
+	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 )
 
 type statusJSON struct {
@@ -106,10 +107,7 @@ func (a *App) renderStatus(st *bitwardenv1.AuthStatus) error {
 		s.Row("Last sync", st.LastSync.AsTime().Local().Format(time.RFC3339))
 	}
 	if st.LockExpiresAt != nil {
-		rem := time.Until(st.LockExpiresAt.AsTime()).Round(time.Second)
-		if rem < 0 {
-			rem = 0
-		}
+		rem := max(time.Until(st.LockExpiresAt.AsTime()).Round(time.Second), 0)
 		s.Row("Auto-lock in", rem.String())
 	}
 	s.Row("Server PID", strconv.Itoa(int(st.ServerPid)))
@@ -208,6 +206,17 @@ func (a *App) loginPassword(ctx context.Context, email, serverURL, region, fidoD
 		return err
 	}
 
+	return a.drivePasswordLoginStream(stream, fidoDevice, fidoTransport)
+}
+
+func (a *App) drivePasswordLoginStream(
+	stream interface {
+		Send(req *bitwardenv1.LoginPasswordRequest) error
+		Receive() (*bitwardenv1.LoginPasswordResponse, error)
+		CloseSend() error
+	},
+	fidoDevice, fidoTransport string,
+) error {
 	for {
 		resp, err := stream.Receive()
 		if errors.Is(err, io.EOF) {
@@ -227,11 +236,11 @@ func (a *App) loginPassword(ctx context.Context, email, serverURL, region, fidoD
 				return err
 			}
 		case *bitwardenv1.LoginPasswordResponse_FidoEvent:
-			in, err := a.handleFidoEvent(step.FidoEvent)
+			in, send, err := a.handleFidoEvent(step.FidoEvent)
 			if err != nil {
 				return err
 			}
-			if in != nil {
+			if send {
 				if err := stream.Send(&bitwardenv1.LoginPasswordRequest{
 					Step: &bitwardenv1.LoginPasswordRequest_FidoInput{FidoInput: in},
 				}); err != nil {
@@ -271,6 +280,8 @@ func (a *App) promptTwoFactor(p *bitwardenv1.TwoFactorPrompt, fidoDevice, fidoTr
 			label = "New-device verification code (check email): "
 		case bitwardenv1.TwoFactorProvider_TWO_FACTOR_PROVIDER_AUTHENTICATOR:
 			label = "Authenticator TOTP code: "
+		default:
+			label = "Two-factor code: "
 		}
 	}
 	code, err := a.AskLine(label)
@@ -291,7 +302,7 @@ func (a *App) promptTwoFactor(p *bitwardenv1.TwoFactorPrompt, fidoDevice, fidoTr
 }
 
 type fidoBidiStream[Req, Resp any] interface {
-	Send(*Req) error
+	Send(req *Req) error
 	Receive() (*Resp, error)
 	CloseSend() error
 	Close() error
@@ -330,11 +341,11 @@ func runFidoBidiStream[Req, Resp any](
 			return a.renderStatus(complete)
 		}
 		if ev != nil {
-			in, err := a.handleFidoEvent(ev)
+			in, send, err := a.handleFidoEvent(ev)
 			if err != nil {
 				return err
 			}
-			if in != nil {
+			if send {
 				if err := stream.Send(wrapInput(in)); err != nil {
 					return err
 				}
@@ -486,9 +497,9 @@ func (a *App) unlockFidoPrf(ctx context.Context, device, transport string, rende
 	)
 }
 
-func (a *App) handleFidoEvent(ev *bitwardenv1.FidoEvent) (*bitwardenv1.FidoInput, error) {
+func (a *App) handleFidoEvent(ev *bitwardenv1.FidoEvent) (*bitwardenv1.FidoInput, bool, error) {
 	if ev == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	switch ev.Kind {
 	case bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_DEVICE_SELECTION:
@@ -498,9 +509,9 @@ func (a *App) handleFidoEvent(ev *bitwardenv1.FidoEvent) (*bitwardenv1.FidoInput
 		}
 		choice, err := a.AskLine("Select authenticator index or name: ")
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return &bitwardenv1.FidoInput{SelectedDevice: choice}, nil
+		return &bitwardenv1.FidoInput{SelectedDevice: choice}, true, nil
 
 	case bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_PIN_REQUIRED:
 		prompt := "FIDO2 PIN: "
@@ -509,20 +520,21 @@ func (a *App) handleFidoEvent(ev *bitwardenv1.FidoEvent) (*bitwardenv1.FidoInput
 		}
 		pin, err := a.Prompter.Secret("BITWARDEN_FIDO_PIN", prompt)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		// Copy into proto payload; wiped after Send or caller handles.
 		in := &bitwardenv1.FidoInput{Pin: append([]byte(nil), pin...)}
 		memsec.WipeBytes(pin)
-		return in, nil
+		return in, true, nil
 
 	case bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_TOUCH_REQUIRED, bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_INFO:
 		if ev.Message != "" {
 			_, _ = fmt.Fprintln(a.Err, ev.Message)
 		}
-		return nil, nil
+		return nil, false, nil
+	default:
+		return nil, false, nil
 	}
-	return nil, nil
 }
 
 func (a *App) lockCmd() *cobra.Command {

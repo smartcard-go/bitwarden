@@ -78,10 +78,10 @@ client:
 		t.Fatalf("max-unlock-duration = %v, want flag precedence 1h", cfg.MaxUnlockDuration)
 	}
 	if cfg.LockOnScreenLock {
-		t.Fatalf("lock-on-screen-lock = true, want config file false")
+		t.Fatal("lock-on-screen-lock = true, want config file false")
 	}
 	if cfg.LockOnSleep {
-		t.Fatalf("lock-on-sleep = true, want env override false")
+		t.Fatal("lock-on-sleep = true, want env override false")
 	}
 	if len(cfg.AllowExes) != 1 || cfg.AllowExes[0] != "/usr/bin/bitwarden-client" {
 		t.Fatalf("allow-exe = %v, want [/usr/bin/bitwarden-client]", cfg.AllowExes)
@@ -97,7 +97,7 @@ client:
 		t.Fatalf("defaultCfg.MaxUnlockDuration with env = %v, want 2h", defaultCfg.MaxUnlockDuration)
 	}
 	if !defaultCfg.LockOnScreenLock {
-		t.Fatalf("defaultCfg.LockOnScreenLock = false, want true")
+		t.Fatal("defaultCfg.LockOnScreenLock = false, want true")
 	}
 
 	// Secret keys in config file MUST be rejected.
@@ -491,5 +491,52 @@ func TestServerMaxUnlockAttemptsPrecedence(t *testing.T) {
 	}
 	if flagSrv.MaxUnlockAttempts != 0 {
 		t.Fatalf("flag MaxUnlockAttempts = %d, want 0", flagSrv.MaxUnlockAttempts)
+	}
+}
+
+func TestServerSSHAgentConfirmPrecedence(t *testing.T) {
+	defSrv, err := config.LoadServer(nil, "")
+	if err != nil {
+		t.Fatalf("LoadServer default: %v", err)
+	}
+	if defSrv.SSHAgentConfirm {
+		t.Fatal("default SSHAgentConfirm = true, want false")
+	}
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("server:\n  ssh-agent-confirm: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgSrv, err := config.LoadServer(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer config: %v", err)
+	}
+	if !cfgSrv.SSHAgentConfirm {
+		t.Fatal("config SSHAgentConfirm = false, want true")
+	}
+
+	t.Setenv("BITWARDEN_SSH_AGENT_CONFIRM", "false")
+	envSrv, err := config.LoadServer(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer env: %v", err)
+	}
+	if envSrv.SSHAgentConfirm {
+		t.Fatal("env SSHAgentConfirm = true, want false")
+	}
+
+	srvCmd := &cobra.Command{Use: "serve"}
+	var confirm bool
+	srvCmd.Flags().BoolVar(&confirm, "ssh-agent-confirm", false, "")
+	if err := srvCmd.Flags().Set("ssh-agent-confirm", "true"); err != nil {
+		t.Fatal(err)
+	}
+	flagSrv, err := config.LoadServer(srvCmd, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer flag: %v", err)
+	}
+	if !flagSrv.SSHAgentConfirm {
+		t.Fatal("flag SSHAgentConfirm = false, want true")
 	}
 }

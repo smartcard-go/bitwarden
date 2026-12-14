@@ -51,35 +51,21 @@ func Apply(opts Options) (bool, error) {
 		return false, err
 	}
 
-	var rules []landlock.Rule
-	if len(sockDirs) > 0 {
-		rules = append(rules, landlock.RWDirs(sockDirs...).WithResolveUnix())
-	}
-
-	// FIDO2 USB HID + PC/SC NFC devices and runtime loader libraries.
-	rules = append(rules,
+	// FIDO2 USB HID + PC/SC NFC devices, runtime loader, TLS/DNS, /proc, and D-Bus sockets.
+	rules := []landlock.Rule{
 		landlock.RODirs("/sys/class/hidraw", "/sys/devices").IgnoreIfMissing(),
 		landlock.RWFiles("/dev").WithIoctlDev().IgnoreIfMissing(),
 		landlock.RODirs("/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.conf.d").IgnoreIfMissing(),
 		landlock.ROFiles("/etc/ld.so.cache", "/etc/ld.so.conf").IgnoreIfMissing(),
 		landlock.RWDirs("/run/pcscd", "/var/run/pcscd").WithResolveUnix().IgnoreIfMissing(),
-	)
-
-	// Outbound TLS 1.3 roots, DNS resolution, and local timezone metadata.
-	rules = append(rules,
 		landlock.RODirs("/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/usr/share/ca-certificates", "/usr/share/zoneinfo").IgnoreIfMissing(),
 		landlock.ROFiles("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/localtime", "/etc/services", "/etc/protocols").IgnoreIfMissing(),
-	)
-
-	// Kernel SO_PEERCRED /proc/<pid> metadata inspection.
-	rules = append(rules,
 		landlock.RODirs("/proc").IgnoreIfMissing(),
-	)
-
-	// D-Bus system and session sockets for OS screen-lock/sleep auto-lock monitoring.
-	rules = append(rules,
 		landlock.RWFiles("/run/dbus/system_bus_socket", "/var/run/dbus/system_bus_socket").WithResolveUnix().IgnoreIfMissing(),
-	)
+	}
+	if len(sockDirs) > 0 {
+		rules = append(rules, landlock.RWDirs(sockDirs...).WithResolveUnix())
+	}
 	if xdgRuntime := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); xdgRuntime != "" {
 		rules = append(rules,
 			landlock.RWFiles(filepath.Join(xdgRuntime, "bus")).WithResolveUnix().IgnoreIfMissing(),

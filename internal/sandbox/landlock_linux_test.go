@@ -57,7 +57,7 @@ func TestLandlockRestrictsUnauthorizedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestLandlockRestrictsUnauthorizedPaths$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLandlockRestrictsUnauthorizedPaths$")
 	cmd.Env = append(os.Environ(),
 		"GO_TEST_LANDLOCK_HELPER=1",
 		"GO_TEST_LANDLOCK_SOCKET="+allowedSocket,

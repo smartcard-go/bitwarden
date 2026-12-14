@@ -39,7 +39,7 @@ func TestExitCodeAndErrorWrapping(t *testing.T) {
 		t.Fatalf("wrapRPCError(unauth) reason = %q", clierr.Reason(unauthErr))
 	}
 	if !errors.Is(unauthErr, unauthErr) || clierr.ExitCode(unauthErr, classifyError) != clierr.ExitAuth {
-		t.Fatalf("ExitCode(wrapped unauth) unexpected")
+		t.Fatal("ExitCode(wrapped unauth) unexpected")
 	}
 }
 

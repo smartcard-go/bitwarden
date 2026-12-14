@@ -39,7 +39,7 @@ type osClipboard struct {
 func (c *osClipboard) Name() string { return c.name }
 
 func (c *osClipboard) Copy(ctx context.Context, text string) error {
-	cmd := exec.CommandContext(ctx, c.copyCmd[0], c.copyCmd[1:]...)
+	cmd := exec.CommandContext(ctx, c.copyCmd[0], c.copyCmd[1:]...) //nolint:gosec // Uses fixed OS clipboard binary discovered via LookPath.
 	cmd.Stdin = strings.NewReader(text)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -54,7 +54,7 @@ func (c *osClipboard) Copy(ctx context.Context, text string) error {
 }
 
 func (c *osClipboard) Read(ctx context.Context) (string, error) {
-	cmd := exec.CommandContext(ctx, c.pasteCmd[0], c.pasteCmd[1:]...)
+	cmd := exec.CommandContext(ctx, c.pasteCmd[0], c.pasteCmd[1:]...) //nolint:gosec // Uses fixed OS clipboard binary discovered via LookPath.
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s read failed: %w", c.name, err)
@@ -64,6 +64,10 @@ func (c *osClipboard) Read(ctx context.Context) (string, error) {
 
 // DetectOSClipboard selects the active platform clipboard helper.
 func DetectOSClipboard() (Clipboard, error) {
+	if cb, ok := detectPlatformClipboard(); ok {
+		return cb, nil
+	}
+
 	has := func(bin string) bool {
 		_, err := exec.LookPath(bin)
 		return err == nil
@@ -134,34 +138,7 @@ func (a *App) copySecret(ctx context.Context, label, value string) error {
 
 	ttl := a.Config.CopyTTL
 	if isOS && ttl > 0 {
-		key := make([]byte, clipboardHMACKeySize)
-		_, _ = rand.Read(key)
-		defer memsec.WipeBytes(key)
-		valBytes := []byte(value)
-		mac := computeClipboardHMAC(key, valBytes)
-		memsec.WipeBytes(valBytes)
-		defer memsec.WipeBytes(mac)
-
-		payload := []byte(hex.EncodeToString(key) + ":" + hex.EncodeToString(mac) + "\n")
-		defer memsec.WipeBytes(payload)
-
-		if exe, err := os.Executable(); err == nil && exe != "" {
-			if pr, pw, perr := os.Pipe(); perr == nil {
-				_, werr := pw.Write(payload)
-				_ = pw.Close()
-				if werr == nil {
-					bg := exec.Command(exe, "__clear-clipboard", "--delay", ttl.String())
-					bg.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-					bg.Stdin = pr
-					bg.Stdout = nil
-					bg.Stderr = nil
-					if startErr := bg.Start(); startErr == nil {
-						_ = bg.Process.Release()
-					}
-				}
-				_ = pr.Close()
-			}
-		}
+		spawnClipboardClearer(ctx, ttl, value)
 	}
 
 	if ttl > 0 {
@@ -170,6 +147,45 @@ func (a *App) copySecret(ctx context.Context, label, value string) error {
 		_, _ = fmt.Fprintf(a.Err, "Copied %s to clipboard.\n", label)
 	}
 	return nil
+}
+
+func spawnClipboardClearer(ctx context.Context, ttl time.Duration, value string) {
+	key := make([]byte, clipboardHMACKeySize)
+	_, _ = rand.Read(key)
+	defer memsec.WipeBytes(key)
+	valBytes := []byte(value)
+	mac := computeClipboardHMAC(key, valBytes)
+	memsec.WipeBytes(valBytes)
+	defer memsec.WipeBytes(mac)
+
+	payload := []byte(hex.EncodeToString(key) + ":" + hex.EncodeToString(mac) + "\n")
+	defer memsec.WipeBytes(payload)
+
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return
+	}
+	pr, pw, perr := os.Pipe()
+	if perr != nil {
+		return
+	}
+	defer func() { _ = pr.Close() }()
+
+	_, werr := pw.Write(payload)
+	_ = pw.Close()
+	if werr != nil {
+		return
+	}
+
+	//nolint:gosec // Re-executes the current verified binary with fixed __clear-clipboard subcommand.
+	bg := exec.CommandContext(context.WithoutCancel(ctx), exe, "__clear-clipboard", "--delay", ttl.String())
+	bg.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	bg.Stdin = pr
+	bg.Stdout = nil
+	bg.Stderr = nil
+	if startErr := bg.Start(); startErr == nil {
+		_ = bg.Process.Release()
+	}
 }
 
 func (a *App) clearClipboardCmd() *cobra.Command {

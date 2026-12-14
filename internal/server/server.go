@@ -14,10 +14,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
-	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
-	"github.com/smartcard-go/bitwarden/internal/vault"
 	"github.com/smartcard-go/daemonkit/connectipc"
 	"github.com/smartcard-go/daemonkit/ipc"
+
+	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
+	"github.com/smartcard-go/bitwarden/internal/vault"
 )
 
 // Options configures the Connect-RPC v2 server.
@@ -74,7 +75,7 @@ func ServeUnix(ctx context.Context, socketPath string, opts Options) error {
 
 	httpSrv := ipc.NewHTTPServer(NewHandler(opts), opts.Logger)
 	if opts.Logger != nil {
-		opts.Logger.Info("bitwarden-server listening", "socket", socketPath)
+		opts.Logger.InfoContext(ctx, "bitwarden-server listening", "socket", socketPath)
 	}
 
 	errCh := make(chan error, 1)
@@ -84,12 +85,12 @@ func ServeUnix(ctx context.Context, socketPath string, opts Options) error {
 
 	select {
 	case <-ctx.Done():
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
 		opts.Vault.Logout()
 		if opts.Logger != nil {
-			opts.Logger.Info("bitwarden-server shut down cleanly")
+			opts.Logger.InfoContext(shutCtx, "bitwarden-server shut down cleanly")
 		}
 		return nil
 	case err := <-errCh:

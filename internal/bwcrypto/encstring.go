@@ -6,7 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // Bitwarden EncType 4 wire format specifies RSA-OAEP-SHA1.
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -61,64 +61,64 @@ func ParseEncString(s string) (*ParsedEncString, error) {
 
 	switch typ {
 	case EncTypeAesCbc256B64:
-		if len(parts) != 2 {
-			return nil, ErrInvalidEncString
-		}
-		iv, err := base64.StdEncoding.DecodeString(parts[0])
-		if err != nil || len(iv) != aes.BlockSize {
-			return nil, ErrInvalidEncString
-		}
-		ct, err := base64.StdEncoding.DecodeString(parts[1])
-		if err != nil || len(ct) == 0 || len(ct)%aes.BlockSize != 0 {
-			return nil, ErrInvalidEncString
-		}
-		return &ParsedEncString{Type: typ, IV: iv, Data: ct}, nil
-
+		return parseAESEncString(typ, parts, false)
 	case EncTypeAesCbc128HmacSha256B64, EncTypeAesCbc256HmacSha256B64:
-		if len(parts) != 3 {
-			return nil, ErrInvalidEncString
-		}
-		iv, err := base64.StdEncoding.DecodeString(parts[0])
-		if err != nil || len(iv) != aes.BlockSize {
-			return nil, ErrInvalidEncString
-		}
-		ct, err := base64.StdEncoding.DecodeString(parts[1])
-		if err != nil || len(ct) == 0 || len(ct)%aes.BlockSize != 0 {
-			return nil, ErrInvalidEncString
-		}
-		mac, err := base64.StdEncoding.DecodeString(parts[2])
-		if err != nil || len(mac) != sha256.Size {
-			return nil, ErrInvalidEncString
-		}
-		return &ParsedEncString{Type: typ, IV: iv, Data: ct, MAC: mac}, nil
-
+		return parseAESEncString(typ, parts, true)
 	case EncTypeRsa2048OaepSha256B64, EncTypeRsa2048OaepSha1B64:
-		if len(parts) != 1 {
-			return nil, ErrInvalidEncString
-		}
-		ct, err := base64.StdEncoding.DecodeString(parts[0])
-		if err != nil || len(ct) == 0 {
-			return nil, ErrInvalidEncString
-		}
-		return &ParsedEncString{Type: typ, Data: ct}, nil
-
+		return parseRSAEncString(typ, parts, false)
 	case EncTypeRsa2048OaepSha256Hmac, EncTypeRsa2048OaepSha1Hmac:
-		if len(parts) != 2 {
-			return nil, ErrInvalidEncString
-		}
-		ct, err := base64.StdEncoding.DecodeString(parts[0])
-		if err != nil || len(ct) == 0 {
-			return nil, ErrInvalidEncString
-		}
-		mac, err := base64.StdEncoding.DecodeString(parts[1])
-		if err != nil {
-			return nil, ErrInvalidEncString
-		}
-		return &ParsedEncString{Type: typ, Data: ct, MAC: mac}, nil
-
+		return parseRSAEncString(typ, parts, true)
 	default:
 		return nil, fmt.Errorf("%w: unsupported cipher type %d", ErrInvalidEncString, typ)
 	}
+}
+
+func parseAESEncString(typ int, parts []string, withMAC bool) (*ParsedEncString, error) {
+	wantParts := 2
+	if withMAC {
+		wantParts = 3
+	}
+	if len(parts) != wantParts {
+		return nil, ErrInvalidEncString
+	}
+	iv, err := base64.StdEncoding.DecodeString(parts[0])
+	if err != nil || len(iv) != aes.BlockSize {
+		return nil, ErrInvalidEncString
+	}
+	ct, err := base64.StdEncoding.DecodeString(parts[1])
+	if err != nil || len(ct) == 0 || len(ct)%aes.BlockSize != 0 {
+		return nil, ErrInvalidEncString
+	}
+	var mac []byte
+	if withMAC {
+		mac, err = base64.StdEncoding.DecodeString(parts[2])
+		if err != nil || len(mac) != sha256.Size {
+			return nil, ErrInvalidEncString
+		}
+	}
+	return &ParsedEncString{Type: typ, IV: iv, Data: ct, MAC: mac}, nil
+}
+
+func parseRSAEncString(typ int, parts []string, withMAC bool) (*ParsedEncString, error) {
+	wantParts := 1
+	if withMAC {
+		wantParts = 2
+	}
+	if len(parts) != wantParts {
+		return nil, ErrInvalidEncString
+	}
+	ct, err := base64.StdEncoding.DecodeString(parts[0])
+	if err != nil || len(ct) == 0 {
+		return nil, ErrInvalidEncString
+	}
+	var mac []byte
+	if withMAC {
+		mac, err = base64.StdEncoding.DecodeString(parts[1])
+		if err != nil {
+			return nil, ErrInvalidEncString
+		}
+	}
+	return &ParsedEncString{Type: typ, Data: ct, MAC: mac}, nil
 }
 
 // EncryptSym encrypts plain using AES-256-CBC + HMAC-SHA256 (EncType 2).
@@ -210,20 +210,20 @@ func DecryptString(encStr string, key *SymKey) (string, error) {
 	return string(b), nil
 }
 
-// EncryptRSAOAEP_SHA1 encrypts plain using RSA-OAEP-SHA1 (EncType 4).
-func EncryptRSAOAEP_SHA1(plain []byte, pub *rsa.PublicKey) (string, error) {
+// EncryptRSAOAEPSHA1 encrypts plain using RSA-OAEP-SHA1 (EncType 4).
+func EncryptRSAOAEPSHA1(plain []byte, pub *rsa.PublicKey) (string, error) {
 	if pub == nil {
 		return "", errors.New("bwcrypto: nil RSA public key")
 	}
-	ct, err := rsa.EncryptOAEP(sha1.New(), rand.Reader, pub, plain, nil)
+	ct, err := rsa.EncryptOAEP(sha1.New(), rand.Reader, pub, plain, nil) //nolint:gosec // Bitwarden EncType 4 wire format requires SHA-1 OAEP.
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("4.%s", base64.StdEncoding.EncodeToString(ct)), nil
+	return "4." + base64.StdEncoding.EncodeToString(ct), nil
 }
 
-// EncryptRSAOAEP_SHA256 encrypts plain using RSA-OAEP-SHA256 (EncType 3).
-func EncryptRSAOAEP_SHA256(plain []byte, pub *rsa.PublicKey) (string, error) {
+// EncryptRSAOAEPSHA256 encrypts plain using RSA-OAEP-SHA256 (EncType 3).
+func EncryptRSAOAEPSHA256(plain []byte, pub *rsa.PublicKey) (string, error) {
 	if pub == nil {
 		return "", errors.New("bwcrypto: nil RSA public key")
 	}
@@ -231,7 +231,7 @@ func EncryptRSAOAEP_SHA256(plain []byte, pub *rsa.PublicKey) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("3.%s", base64.StdEncoding.EncodeToString(ct)), nil
+	return "3." + base64.StdEncoding.EncodeToString(ct), nil
 }
 
 // DecryptRSA decrypts an asymmetric Bitwarden EncString (type 3, 4, 5, or 6).
@@ -247,7 +247,7 @@ func DecryptRSA(encStr string, priv *rsa.PrivateKey) ([]byte, error) {
 	case EncTypeRsa2048OaepSha256B64, EncTypeRsa2048OaepSha256Hmac:
 		return rsa.DecryptOAEP(sha256.New(), rand.Reader, priv, p.Data, nil)
 	case EncTypeRsa2048OaepSha1B64, EncTypeRsa2048OaepSha1Hmac:
-		return rsa.DecryptOAEP(sha1.New(), rand.Reader, priv, p.Data, nil)
+		return rsa.DecryptOAEP(sha1.New(), rand.Reader, priv, p.Data, nil) //nolint:gosec // Bitwarden EncType 4/6 wire format requires SHA-1 OAEP.
 	default:
 		return nil, fmt.Errorf("%w: expected RSA EncString, got type %d", ErrInvalidEncString, p.Type)
 	}
@@ -258,7 +258,7 @@ func pkcs7Pad(src []byte, blockSize int) []byte {
 	out := make([]byte, len(src)+pad)
 	copy(out, src)
 	for i := len(src); i < len(out); i++ {
-		out[i] = byte(pad)
+		out[i] = byte(pad) //nolint:gosec // pad is in [1, aes.BlockSize] (max 16).
 	}
 	return out
 }
@@ -267,14 +267,15 @@ func pkcs7UnpadConstantTime(src []byte, blockSize int) ([]byte, error) {
 	if len(src) == 0 || len(src)%blockSize != 0 {
 		return nil, ErrInvalidPadding
 	}
-	padLen := int(src[len(src)-1])
+	padByte := src[len(src)-1]
+	padLen := int(padByte)
 	valid := subtle.ConstantTimeLessOrEq(1, padLen) & subtle.ConstantTimeLessOrEq(padLen, blockSize)
 	// Always scan the last blockSize bytes in constant time to avoid padding oracles.
 	start := len(src) - blockSize
-	for i := 0; i < blockSize; i++ {
+	for i := range blockSize {
 		idx := start + i
 		isPad := subtle.ConstantTimeLessOrEq(len(src)-padLen, idx)
-		match := subtle.ConstantTimeByteEq(src[idx], byte(padLen))
+		match := subtle.ConstantTimeByteEq(src[idx], padByte)
 		// If isPad == 1, match must be 1.
 		valid &= (isPad ^ 1) | match
 	}

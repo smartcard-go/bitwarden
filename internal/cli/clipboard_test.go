@@ -14,7 +14,7 @@ type memClipboard struct {
 	text string
 }
 
-func (m *memClipboard) Name() string                              { return "mem-clipboard" }
+func (*memClipboard) Name() string                                { return "mem-clipboard" }
 func (m *memClipboard) Copy(_ context.Context, text string) error { m.text = text; return nil }
 func (m *memClipboard) Read(_ context.Context) (string, error)    { return m.text, nil }
 

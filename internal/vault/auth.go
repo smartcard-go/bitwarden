@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/smartcard-go/daemonkit/memsec"
+
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
 	"github.com/smartcard-go/bitwarden/internal/fido"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // BeginPasswordLogin starts password authentication. If Bitwarden returns a 2FA
@@ -90,7 +91,7 @@ func (v *Vault) BeginPasswordLogin(ctx context.Context, email string, password [
 	if err := v.finishPasswordToken(ctx, normEmail, ep, kdf, masterKey, tokResp); err != nil {
 		return nil, err
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // A nil PendingPasswordLogin signals immediate login without a 2FA challenge.
 }
 
 // CompletePasswordLogin2FA submits a 2FA code or new-device OTP for pending.
@@ -163,7 +164,7 @@ func (v *Vault) finishPasswordToken(ctx context.Context, email string, ep bwapi.
 
 	if err := v.Sync(ctx, true); err != nil {
 		if v.logger != nil {
-			v.logger.Warn("initial vault sync after password login failed", "error", err)
+			v.logger.WarnContext(ctx, "initial vault sync after password login failed", "error", err)
 		}
 	}
 	return nil
@@ -195,7 +196,7 @@ func (v *Vault) LoginFidoPrf(ctx context.Context, deviceSelector, transport, ser
 		transport = v.defaultFidoTransport
 	}
 
-	res, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{
+	res, err := fido.AssertWebAuthn(ctx, &fido.AssertOptions{
 		DeviceSelector:   deviceSelector,
 		Transport:        transport,
 		ChallengeB64URL:  optsEnv.Options.Challenge,
@@ -210,7 +211,7 @@ func (v *Vault) LoginFidoPrf(ctx context.Context, deviceSelector, transport, ser
 	}
 	defer memsec.WipeBytes(res.PRFOutput)
 
-	tokResp, err := client.TokenWebAuthn(ctx, bwapi.WebAuthnLoginInput{
+	tokResp, err := client.TokenWebAuthn(ctx, &bwapi.WebAuthnLoginInput{
 		Token:            optsEnv.Token,
 		DeviceResponse:   res.LoginPayload,
 		DeviceIdentifier: v.deviceID,
@@ -250,7 +251,7 @@ func (v *Vault) LoginFidoPrf(ctx context.Context, deviceSelector, transport, ser
 
 	if err := v.Sync(ctx, true); err != nil {
 		if v.logger != nil {
-			v.logger.Warn("initial vault sync after FIDO PRF login failed", "error", err)
+			v.logger.WarnContext(ctx, "initial vault sync after FIDO PRF login failed", "error", err)
 		}
 	}
 	return nil
@@ -447,7 +448,7 @@ func (v *Vault) UnlockFidoPrf(ctx context.Context, deviceSelector, transport str
 		transport = v.defaultFidoTransport
 	}
 
-	res, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{
+	res, err := fido.AssertWebAuthn(ctx, &fido.AssertOptions{
 		DeviceSelector:        deviceSelector,
 		Transport:             transport,
 		ChallengeB64URL:       base64.RawURLEncoding.EncodeToString(challenge[:]),
@@ -489,35 +490,10 @@ func (v *Vault) finishUnlockLocked(userKey []byte) error {
 		return err
 	}
 
-	var privSec *memsec.Secret
-	var unwrappedOrgs map[string]*memsec.Secret
-	if v.encRSAPrivKey != "" {
-		privDER, err := bwcrypto.DecryptSym(v.encRSAPrivKey, userSym)
-		if err != nil {
-			userSec.Destroy()
-			return fmt.Errorf("vault: decrypt account RSA private key: %w", err)
-		}
-		privSec, err = memsec.NewSecret(privDER)
-		if err == nil && len(v.encOrgKeys) > 0 {
-			rsaPriv, perr := bwcrypto.ParseRSAPrivateKey(privDER)
-			if perr == nil {
-				unwrappedOrgs = make(map[string]*memsec.Secret, len(v.encOrgKeys))
-				for orgID, encOrgKey := range v.encOrgKeys {
-					okBytes, oerr := bwcrypto.DecryptRSA(encOrgKey, rsaPriv)
-					if oerr == nil {
-						if osec, serr := memsec.NewSecret(okBytes); serr == nil {
-							unwrappedOrgs[orgID] = osec
-						}
-						memsec.WipeBytes(okBytes)
-					}
-				}
-			}
-		}
-		memsec.WipeBytes(privDER)
-		if err != nil {
-			userSec.Destroy()
-			return err
-		}
+	privSec, unwrappedOrgs, err := v.unwrapAccountKeysLocked(userSym)
+	if err != nil {
+		userSec.Destroy()
+		return err
 	}
 
 	if v.userSymKey != nil {
@@ -544,4 +520,40 @@ func (v *Vault) finishUnlockLocked(userKey []byte) error {
 	v.startMaxLockTimerLocked()
 	memsec.PurgeSecretHeap()
 	return nil
+}
+
+func (v *Vault) unwrapAccountKeysLocked(userSym *bwcrypto.SymKey) (*memsec.Secret, map[string]*memsec.Secret, error) {
+	if v.encRSAPrivKey == "" {
+		return nil, nil, nil
+	}
+	privDER, err := bwcrypto.DecryptSym(v.encRSAPrivKey, userSym)
+	if err != nil {
+		return nil, nil, fmt.Errorf("vault: decrypt account RSA private key: %w", err)
+	}
+	defer memsec.WipeBytes(privDER)
+
+	privSec, err := memsec.NewSecret(privDER)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(v.encOrgKeys) == 0 {
+		return privSec, nil, nil
+	}
+
+	rsaPriv, perr := bwcrypto.ParseRSAPrivateKey(privDER)
+	if perr != nil {
+		return privSec, nil, nil
+	}
+	unwrappedOrgs := make(map[string]*memsec.Secret, len(v.encOrgKeys))
+	for orgID, encOrgKey := range v.encOrgKeys {
+		okBytes, oerr := bwcrypto.DecryptRSA(encOrgKey, rsaPriv)
+		if oerr != nil {
+			continue
+		}
+		if osec, serr := memsec.NewSecret(okBytes); serr == nil {
+			unwrappedOrgs[orgID] = osec
+		}
+		memsec.WipeBytes(okBytes)
+	}
+	return privSec, unwrappedOrgs, nil
 }

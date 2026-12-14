@@ -36,8 +36,13 @@ func LoadOrCreateDeviceID(stateDir string) (string, error) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return "", fmt.Errorf("state: create state dir: %w", err)
 	}
-	path := filepath.Join(stateDir, "device_id")
-	if b, err := os.ReadFile(path); err == nil {
+	root, err := os.OpenRoot(stateDir)
+	if err != nil {
+		return "", fmt.Errorf("state: open state dir: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	if b, err := root.ReadFile("device_id"); err == nil {
 		raw := strings.TrimSpace(string(b))
 		if id, perr := uuid.Parse(raw); perr == nil {
 			return id.String(), nil
@@ -45,7 +50,7 @@ func LoadOrCreateDeviceID(stateDir string) (string, error) {
 	}
 
 	id := uuid.New().String()
-	if err := os.WriteFile(path, []byte(id+"\n"), 0o600); err != nil {
+	if err := root.WriteFile("device_id", []byte(id+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("state: write device_id: %w", err)
 	}
 	return id, nil

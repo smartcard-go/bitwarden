@@ -126,7 +126,7 @@ func TestPRFUnwrapRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encUserKey, err := bwcrypto.EncryptRSAOAEP_SHA1(userKey, &priv.PublicKey)
+	encUserKey, err := bwcrypto.EncryptRSAOAEPSHA1(userKey, &priv.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}

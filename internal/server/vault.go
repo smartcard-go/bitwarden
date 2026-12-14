@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 
 	"connectrpc.com/connect/v2"
 
@@ -15,6 +16,7 @@ import (
 
 type vaultHandler struct {
 	bitwardenv1connect.UnimplementedVaultServiceHandler
+
 	vault  *vault.Vault
 	logger *slog.Logger
 }
@@ -130,7 +132,7 @@ func mapVaultError(err error) error {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	if apiErr, ok := errors.AsType[*bwapi.APIError](err); ok {
-		if apiErr.StatusCode == 401 {
+		if apiErr.StatusCode == http.StatusUnauthorized {
 			return connect.NewError(connect.CodeUnauthenticated, apiErr.Error())
 		}
 		return connect.NewError(connect.CodeUnavailable, apiErr.Error())

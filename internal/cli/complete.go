@@ -31,49 +31,64 @@ func (a *App) completeItems(filterType bitwardenv1.CipherType, requireTOTP bool)
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 
-		var filtered []*bitwardenv1.ItemSummary
-		nameCounts := make(map[string]int, len(resp.Items))
-		for _, it := range resp.Items {
-			if requireTOTP && !it.HasTotp {
-				continue
-			}
-			filtered = append(filtered, it)
-			if name := strings.TrimSpace(it.Name); name != "" {
-				nameCounts[strings.ToLower(name)]++
-			}
-		}
-
-		needle := strings.ToLower(strings.TrimSpace(toComplete))
-		var prefixMatches []*bitwardenv1.ItemSummary
-		var substrMatches []*bitwardenv1.ItemSummary
-		for _, it := range filtered {
-			nameLow := strings.ToLower(it.Name)
-			idLow := strings.ToLower(it.Id)
-			if needle == "" || strings.HasPrefix(nameLow, needle) || strings.HasPrefix(idLow, needle) {
-				prefixMatches = append(prefixMatches, it)
-			} else if strings.Contains(nameLow, needle) || strings.Contains(idLow, needle) || strings.Contains(strings.ToLower(it.Username), needle) {
-				substrMatches = append(substrMatches, it)
-			}
-		}
-		matches := prefixMatches
-		if len(matches) == 0 && needle != "" {
-			matches = substrMatches
-		}
-
-		out := make([]string, 0, len(matches))
-		for _, it := range matches {
-			desc := formatItemCompletionDesc(it)
-			name := strings.TrimSpace(it.Name)
-			if name != "" && nameCounts[strings.ToLower(name)] == 1 {
-				out = append(out, fmt.Sprintf("%s\t%s", name, desc))
-			} else if name != "" {
-				out = append(out, fmt.Sprintf("%s\t%s (%s)", it.Id, name, desc))
-			} else {
-				out = append(out, fmt.Sprintf("%s\t%s", it.Id, desc))
-			}
-		}
-		return out, cobra.ShellCompDirectiveNoFileComp
+		filtered, nameCounts := filterCompletionItems(resp.Items, requireTOTP)
+		matches := matchCompletionItems(filtered, toComplete)
+		return formatItemCompletionCandidates(matches, nameCounts), cobra.ShellCompDirectiveNoFileComp
 	})
+}
+
+func filterCompletionItems(items []*bitwardenv1.ItemSummary, requireTOTP bool) (filtered []*bitwardenv1.ItemSummary, nameCounts map[string]int) {
+	nameCounts = make(map[string]int, len(items))
+	for _, it := range items {
+		if requireTOTP && !it.HasTotp {
+			continue
+		}
+		filtered = append(filtered, it)
+		if name := strings.TrimSpace(it.Name); name != "" {
+			nameCounts[strings.ToLower(name)]++
+		}
+	}
+	return filtered, nameCounts
+}
+
+func matchCompletionItems(filtered []*bitwardenv1.ItemSummary, toComplete string) []*bitwardenv1.ItemSummary {
+	needle := strings.ToLower(strings.TrimSpace(toComplete))
+	if needle == "" {
+		return filtered
+	}
+	var prefixMatches []*bitwardenv1.ItemSummary
+	var substrMatches []*bitwardenv1.ItemSummary
+	for _, it := range filtered {
+		nameLow := strings.ToLower(it.Name)
+		idLow := strings.ToLower(it.Id)
+		switch {
+		case strings.HasPrefix(nameLow, needle) || strings.HasPrefix(idLow, needle):
+			prefixMatches = append(prefixMatches, it)
+		case strings.Contains(nameLow, needle) || strings.Contains(idLow, needle) || strings.Contains(strings.ToLower(it.Username), needle):
+			substrMatches = append(substrMatches, it)
+		}
+	}
+	if len(prefixMatches) > 0 {
+		return prefixMatches
+	}
+	return substrMatches
+}
+
+func formatItemCompletionCandidates(matches []*bitwardenv1.ItemSummary, nameCounts map[string]int) []string {
+	out := make([]string, 0, len(matches))
+	for _, it := range matches {
+		desc := formatItemCompletionDesc(it)
+		name := strings.TrimSpace(it.Name)
+		switch {
+		case name != "" && nameCounts[strings.ToLower(name)] == 1:
+			out = append(out, fmt.Sprintf("%s\t%s", name, desc))
+		case name != "":
+			out = append(out, fmt.Sprintf("%s\t%s (%s)", it.Id, name, desc))
+		default:
+			out = append(out, fmt.Sprintf("%s\t%s", it.Id, desc))
+		}
+	}
+	return out
 }
 
 func formatItemCompletionDesc(it *bitwardenv1.ItemSummary) string {
@@ -169,98 +184,110 @@ func itemFieldCandidates(it *bitwardenv1.ItemDetail) []string {
 		out = append(out, fmt.Sprintf("%s\t%s", name, desc))
 	}
 
-	if it.Login != nil {
-		if it.Login.Password != "" {
-			add("password", "Login password")
-		}
-		if it.Login.Username != "" {
-			add("username", "Login username")
-		}
-		if it.Login.Totp != "" {
-			add("totp", "Live TOTP code")
-			add("totp_secret", "Raw TOTP seed")
-		}
-		if len(it.Login.Uris) > 0 {
-			add("uri", "Primary login URI")
-			if len(it.Login.Uris) > 1 {
-				add("uris", "All login URIs")
-				for i := range it.Login.Uris {
-					add(fmt.Sprintf("uri.%d", i), "Login URI by index")
-				}
+	addLoginFieldCandidates(it.Login, add)
+	addCardFieldCandidates(it.Card, add)
+	addIdentityFieldCandidates(it.Identity, add)
+	addSSHKeyFieldCandidates(it.SshKey, add)
+	addCommonFieldCandidates(it, add)
+	return out
+}
+
+func addLoginFieldCandidates(login *bitwardenv1.LoginData, add func(string, string)) {
+	if login == nil {
+		return
+	}
+	if login.Password != "" {
+		add("password", "Login password")
+	}
+	if login.Username != "" {
+		add("username", "Login username")
+	}
+	if login.Totp != "" {
+		add("totp", "Live TOTP code")
+		add("totp_secret", "Raw TOTP seed")
+	}
+	if len(login.Uris) > 0 {
+		add("uri", "Primary login URI")
+		if len(login.Uris) > 1 {
+			add("uris", "All login URIs")
+			for i := range login.Uris {
+				add(fmt.Sprintf("uri.%d", i), "Login URI by index")
 			}
 		}
 	}
-	if it.Card != nil {
-		if it.Card.CardholderName != "" {
-			add("card.cardholder_name", "Cardholder name")
-		}
-		if it.Card.Brand != "" {
-			add("card.brand", "Card brand")
-		}
-		if it.Card.Number != "" {
-			add("card.number", "Card number")
-		}
-		if it.Card.ExpMonth != "" {
-			add("card.exp_month", "Card expiration month")
-		}
-		if it.Card.ExpYear != "" {
-			add("card.exp_year", "Card expiration year")
-		}
-		if it.Card.Code != "" {
-			add("card.code", "Card security code")
+}
+
+func addCardFieldCandidates(card *bitwardenv1.CardData, add func(string, string)) {
+	if card == nil {
+		return
+	}
+	for _, c := range []struct{ val, name, desc string }{
+		{card.CardholderName, "card.cardholder_name", "Cardholder name"},
+		{card.Brand, "card.brand", "Card brand"},
+		{card.Number, "card.number", "Card number"},
+		{card.ExpMonth, "card.exp_month", "Card expiration month"},
+		{card.ExpYear, "card.exp_year", "Card expiration year"},
+		{card.Code, "card.code", "Card security code"},
+	} {
+		if c.val != "" {
+			add(c.name, c.desc)
 		}
 	}
-	if it.Identity != nil {
-		idChecks := []struct {
-			val  string
-			name string
-			desc string
-		}{
-			{it.Identity.Title, "identity.title", "Identity title"},
-			{it.Identity.FirstName, "identity.first_name", "Identity first name"},
-			{it.Identity.MiddleName, "identity.middle_name", "Identity middle name"},
-			{it.Identity.LastName, "identity.last_name", "Identity last name"},
-			{it.Identity.Username, "identity.username", "Identity username"},
-			{it.Identity.Company, "identity.company", "Identity company"},
-			{it.Identity.Email, "identity.email", "Identity email"},
-			{it.Identity.Phone, "identity.phone", "Identity phone"},
-			{it.Identity.Address1, "identity.address1", "Identity address line 1"},
-			{it.Identity.Address2, "identity.address2", "Identity address line 2"},
-			{it.Identity.Address3, "identity.address3", "Identity address line 3"},
-			{it.Identity.City, "identity.city", "Identity city"},
-			{it.Identity.State, "identity.state", "Identity state"},
-			{it.Identity.PostalCode, "identity.postal_code", "Identity postal code"},
-			{it.Identity.Country, "identity.country", "Identity country"},
-			{it.Identity.Ssn, "identity.ssn", "Identity SSN"},
-			{it.Identity.PassportNumber, "identity.passport_number", "Identity passport number"},
-			{it.Identity.LicenseNumber, "identity.license_number", "Identity license number"},
-		}
-		for _, c := range idChecks {
-			if c.val != "" {
-				add(c.name, c.desc)
-			}
+}
+
+func addIdentityFieldCandidates(id *bitwardenv1.IdentityData, add func(string, string)) {
+	if id == nil {
+		return
+	}
+	for _, c := range []struct{ val, name, desc string }{
+		{id.Title, "identity.title", "Identity title"},
+		{id.FirstName, "identity.first_name", "Identity first name"},
+		{id.MiddleName, "identity.middle_name", "Identity middle name"},
+		{id.LastName, "identity.last_name", "Identity last name"},
+		{id.Username, "identity.username", "Identity username"},
+		{id.Company, "identity.company", "Identity company"},
+		{id.Email, "identity.email", "Identity email"},
+		{id.Phone, "identity.phone", "Identity phone"},
+		{id.Address1, "identity.address1", "Identity address line 1"},
+		{id.Address2, "identity.address2", "Identity address line 2"},
+		{id.Address3, "identity.address3", "Identity address line 3"},
+		{id.City, "identity.city", "Identity city"},
+		{id.State, "identity.state", "Identity state"},
+		{id.PostalCode, "identity.postal_code", "Identity postal code"},
+		{id.Country, "identity.country", "Identity country"},
+		{id.Ssn, "identity.ssn", "Identity SSN"},
+		{id.PassportNumber, "identity.passport_number", "Identity passport number"},
+		{id.LicenseNumber, "identity.license_number", "Identity license number"},
+	} {
+		if c.val != "" {
+			add(c.name, c.desc)
 		}
 	}
-	if it.SshKey != nil {
-		if it.SshKey.PublicKey != "" {
-			add("ssh.public_key", "SSH public key")
-		}
-		if it.SshKey.KeyFingerprint != "" {
-			add("ssh.fingerprint", "SSH key fingerprint")
-		}
-		if it.SshKey.PrivateKey != "" {
-			add("ssh.private_key", "SSH private key")
-		}
+}
+
+func addSSHKeyFieldCandidates(sk *bitwardenv1.SshKeyData, add func(string, string)) {
+	if sk == nil {
+		return
 	}
+	if sk.PublicKey != "" {
+		add("ssh.public_key", "SSH public key")
+	}
+	if sk.KeyFingerprint != "" {
+		add("ssh.fingerprint", "SSH key fingerprint")
+	}
+	if sk.PrivateKey != "" {
+		add("ssh.private_key", "SSH private key")
+	}
+}
+
+func addCommonFieldCandidates(it *bitwardenv1.ItemDetail, add func(string, string)) {
 	if it.Notes != "" {
 		add("notes", "Item notes")
 	}
 	for _, f := range it.Fields {
-		fname := strings.TrimSpace(f.Name)
-		if fname == "" {
-			continue
+		if fname := strings.TrimSpace(f.Name); fname != "" {
+			add("fields."+fname, "Custom field")
 		}
-		add("fields."+fname, "Custom field")
 	}
 	add("id", "Item UUID")
 	add("name", "Item name")
@@ -277,7 +304,6 @@ func itemFieldCandidates(it *bitwardenv1.ItemDetail) []string {
 	if it.RevisionDate != "" {
 		add("revision_date", "Revision timestamp")
 	}
-	return out
 }
 
 func filterFieldCandidates(candidates []string, toComplete string) []string {

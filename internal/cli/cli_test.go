@@ -30,6 +30,9 @@ import (
 	"github.com/smartcard-go/hid/hidtest"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/smartcard-go/clikit/logging"
+	"go.yaml.in/yaml/v3"
+
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
 	"github.com/smartcard-go/bitwarden/internal/cli"
@@ -37,8 +40,6 @@ import (
 	"github.com/smartcard-go/bitwarden/internal/fido"
 	"github.com/smartcard-go/bitwarden/internal/server"
 	"github.com/smartcard-go/bitwarden/internal/vault"
-	"github.com/smartcard-go/clikit/logging"
-	"go.yaml.in/yaml/v3"
 )
 
 func newTestCLISetup(t *testing.T) (func(args ...string) (string, string, error), *bytes.Buffer) {
@@ -120,7 +121,7 @@ func newTestCLISetup(t *testing.T) (func(args ...string) (string, string, error)
 	asserts[0].HMACSecret.Clear()
 	defer prfSym.Clear()
 	encPRFPriv, _ := bwcrypto.EncryptSym(prfRSADER, prfSym)
-	encPRFUser, _ := bwcrypto.EncryptRSAOAEP_SHA1(userKey, &prfRSA.PublicKey)
+	encPRFUser, _ := bwcrypto.EncryptRSAOAEPSHA1(userKey, &prfRSA.PublicKey)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /identity/accounts/prelogin", func(w http.ResponseWriter, _ *http.Request) {
@@ -198,7 +199,7 @@ func newTestCLISetup(t *testing.T) (func(args ...string) (string, string, error)
 	t.Cleanup(hs.Close)
 
 	logger, _ := logging.New(logging.Config{Level: "warn", Format: "text"}, io.Discard)
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL: hs.URL,
 		LockTimeout:      5 * time.Minute,
 		DeviceID:         "cli-dev",
@@ -527,13 +528,14 @@ type fakeClipboard struct {
 	text string
 }
 
-func (f *fakeClipboard) Name() string { return "fake-clipboard" }
+func (*fakeClipboard) Name() string { return "fake-clipboard" }
 func (f *fakeClipboard) Copy(_ context.Context, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.text = text
 	return nil
 }
+
 func (f *fakeClipboard) Read(_ context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -614,7 +616,7 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 		},
 		{
 			ID: "c3", FolderID: "f1", Type: 5, Name: enc("Work SSH Key"),
-			SshKey: &bwapi.SSHKeyAPI{
+			SSHKey: &bwapi.SSHKeyAPI{
 				PrivateKey:     enc(privPEM),
 				PublicKey:      enc(pubAuth),
 				KeyFingerprint: enc(sshFP),
@@ -688,7 +690,7 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 			SecureNote: req.SecureNote,
 			Card:       req.Card,
 			Identity:   req.Identity,
-			SshKey:     req.SshKey,
+			SSHKey:     req.SSHKey,
 			Fields:     req.Fields,
 		}
 		ciphers = append(ciphers, resp)
@@ -719,7 +721,7 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 			SecureNote: req.SecureNote,
 			Card:       req.Card,
 			Identity:   req.Identity,
-			SshKey:     req.SshKey,
+			SSHKey:     req.SSHKey,
 			Fields:     req.Fields,
 		})
 	})
@@ -734,7 +736,7 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 	t.Cleanup(hs.Close)
 
 	logger, _ := logging.New(logging.Config{Level: "warn", Format: "text"}, io.Discard)
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL: hs.URL,
 		LockTimeout:      5 * time.Minute,
 		DeviceID:         "cli-full-dev",

@@ -14,7 +14,7 @@ Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic *
    - Both ends verify kernel peer credentials (`SO_PEERCRED` / `LOCAL_PEERCRED` + `LOCAL_PEERPID`): `bitwarden-server` verifies client UID/exe via `ServerInterceptor`, and `bitwarden-client` verifies directory/socket ownership, permissions, and server UID before transmitting RPC frames.
    - Connect-RPC v2 enforces `Connect-Protocol-Version` header validation, 4 MiB request size bounds, structured `slog` audit logs, and `buf.build/go/protovalidate` request validation.
 2. **Memory, Transport, Cryptographic & Process Hardening (`smartcard-go/daemonkit/memsec`, `internal/sandbox`)**:
-   - Both `bitwarden-server` and `bitwarden-client` disable core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS), and clipboard auto-clearing sends an ephemeral keyed `HMAC-SHA256` over stdin pipe instead of exposing unsalted hashes on `argv`.
+   - Both `bitwarden-server` and `bitwarden-client` disable core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS); clipboard `--copy` tags secrets on macOS with `NSPasteboard` concealed/transient markers (`org.nspasteboard.ConcealedType` and `org.nspasteboard.TransientType`) to suppress clipboard history managers, and auto-clearing sends an ephemeral keyed `HMAC-SHA256` over stdin pipe instead of exposing unsalted hashes on `argv`.
    - On Linux, `bitwarden-server` applies Landlock self-sandboxing via `go-landlock` restricting filesystem and UNIX socket access strictly to socket dirs, HID/PC-SC hardware paths, TLS/DNS config, `/proc`, and D-Bus sockets.
    - Outbound Bitwarden HTTPS requests enforce TLS 1.3 with post-quantum key exchange enabled (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `MLKEM1024`); `bwcrypto` rejects unauthenticated legacy EncType 0 ciphertexts.
    - Long-lived keys and tokens are sealed in `memguard.Enclave`s; ephemeral buffers are cleared immediately with `clear()`.
@@ -29,7 +29,7 @@ Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic *
    - Locks immediately on OS screen lock (`--lock-on-screen-lock`, default `true`: Linux `login1`/`ScreenSaver` D-Bus; macOS `CGSSessionScreenIsLocked`) and system suspend/wake (`--lock-on-sleep`, default `true`: Linux `PrepareForSleep` + wall-vs-monotonic clock-jump detector).
    - `SIGUSR1` immediately locks the daemon for custom screen-lock/idle hooks (`kill -USR1`).
 
-- **Read-only OpenSSH `ssh-agent` (`internal/sshagent`)**: Exposes Bitwarden Type 5 SSH keys (`CIPHER_TYPE_SSH_KEY`) over `--ssh-agent-socket` with kernel peer verification (`SO_PEERCRED` / `LOCAL_PEERCRED`), optional `--ssh-agent-allow-exe` allowlist, structured `slog` signing audit logs, refusal of `ssh-add` mutations, and immediate key erasure whenever locked.
+- **Read-only OpenSSH `ssh-agent` (`internal/sshagent`)**: Exposes Bitwarden Type 5 SSH keys (`CIPHER_TYPE_SSH_KEY`) over `--ssh-agent-socket` with kernel peer verification (`SO_PEERCRED` / `LOCAL_PEERCRED`), optional `--ssh-agent-allow-exe` allowlist, optional per-signature FIDO2 authenticator touch confirmation (`--ssh-agent-confirm`), structured `slog` signing audit logs, refusal of `ssh-add` mutations, and immediate key erasure whenever locked.
 
 ## Build & Proto Generation
 
@@ -39,6 +39,7 @@ Requires Go 1.27+ and `buf`:
 make proto          # buf dep update && buf lint && buf generate
 make build          # builds bin/bitwarden-server and bin/bitwarden-client
 make build-hardened # builds with GOEXPERIMENT=runtimesecret (Linux amd64/arm64)
+make lint           # runs strict golangci-lint v2 checks
 make test           # go test -race -count=1 ./...
 ```
 

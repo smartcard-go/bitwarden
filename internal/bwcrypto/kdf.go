@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -100,7 +101,9 @@ func DeriveMasterKey(password []byte, email string, params KDFParams) ([]byte, e
 			}
 			out = pbkdf2.Key(password, []byte(normEmail), iters, 32, sha256.New)
 		case KDFTypeArgon2id:
-			if params.Iterations < 1 || params.MemoryMB < 1 || params.Parallelism < 1 || params.Parallelism > 255 {
+			if params.Iterations < 1 || params.Iterations > math.MaxUint32 ||
+				params.MemoryMB < 1 || params.MemoryMB > math.MaxUint32/1024 ||
+				params.Parallelism < 1 || params.Parallelism > 255 {
 				err = fmt.Errorf("bwcrypto: invalid Argon2id parameters (t=%d, m=%dMB, p=%d)",
 					params.Iterations, params.MemoryMB, params.Parallelism)
 				return

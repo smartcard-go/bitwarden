@@ -3,10 +3,11 @@ package vault
 import (
 	"time"
 
+	"github.com/smartcard-go/daemonkit/memsec"
+
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // Lock destroys decrypted symmetric/asymmetric key enclaves while keeping the

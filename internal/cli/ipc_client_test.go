@@ -56,7 +56,7 @@ func TestVerifiedClientHTTPRejectsUnsafePathsAndVerifiesServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		sock := filepath.Join(dir, "wide.sock")
-		ln, err := net.Listen("unix", sock)
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sock)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +76,7 @@ func TestVerifiedClientHTTPRejectsUnsafePathsAndVerifiesServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		target := filepath.Join(dir, "real.sock")
-		ln, err := net.Listen("unix", target)
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", target)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +96,7 @@ func TestVerifiedClientHTTPRejectsUnsafePathsAndVerifiesServer(t *testing.T) {
 
 	t.Run("allows_verified_server_connection", func(t *testing.T) {
 		sock := filepath.Join(base, "srv", "bw.sock")
-		v := vault.New(vault.Options{DeviceID: "cli-ipc-test"})
+		v := vault.New(&vault.Options{DeviceID: "cli-ipc-test"})
 		defer v.Logout()
 
 		srvCtx, cancel := context.WithCancel(t.Context())

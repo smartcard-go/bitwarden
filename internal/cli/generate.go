@@ -1,9 +1,10 @@
 package cli
 
 import (
-	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
 	"github.com/smartcard-go/clikit/clierr"
 	"github.com/spf13/cobra"
+
+	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
 )
 
 type generateOutputJSON struct {

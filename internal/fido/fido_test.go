@@ -129,7 +129,7 @@ func TestDiscoverAndAssertWebAuthnPRFOverHIDAndNFC(t *testing.T) {
 	cb := &stubCallbacks{
 		pins: [][]byte{[]byte("000000"), []byte("246810")},
 	}
-	res1, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{
+	res1, err := fido.AssertWebAuthn(ctx, &fido.AssertOptions{
 		DeviceSelector:   "Virtual YubiKey USB",
 		Transport:        "hid",
 		ChallengeB64URL:  base64.RawURLEncoding.EncodeToString([]byte("challenge-one")),
@@ -156,7 +156,7 @@ func TestDiscoverAndAssertWebAuthnPRFOverHIDAndNFC(t *testing.T) {
 
 	// 2) Repeat assertion -> PRF output must be deterministic.
 	cb2 := &stubCallbacks{pins: [][]byte{[]byte("246810")}}
-	res2, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{
+	res2, err := fido.AssertWebAuthn(ctx, &fido.AssertOptions{
 		DeviceSelector:  "0",
 		Transport:       "hid",
 		ChallengeB64URL: base64.RawURLEncoding.EncodeToString([]byte("challenge-two")),
@@ -178,7 +178,7 @@ func TestDiscoverAndAssertWebAuthnPRFOverHIDAndNFC(t *testing.T) {
 
 	// 3) WebAuthn 2FA assertion (WithPRF: false).
 	cb3 := &stubCallbacks{pins: [][]byte{[]byte("246810")}}
-	res2FA, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{
+	res2FA, err := fido.AssertWebAuthn(ctx, &fido.AssertOptions{
 		DeviceSelector:  "Virtual YubiKey USB",
 		Transport:       "hid",
 		ChallengeB64URL: base64.RawURLEncoding.EncodeToString([]byte("2fa-challenge")),
@@ -199,7 +199,7 @@ func TestDiscoverAndAssertWebAuthnPRFOverHIDAndNFC(t *testing.T) {
 	}
 
 	// 4) Strict origin <-> RPID validation must reject mismatched RPID/origin pairs.
-	if _, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{
+	if _, err := fido.AssertWebAuthn(ctx, &fido.AssertOptions{
 		DeviceSelector:  "Virtual YubiKey USB",
 		Transport:       "hid",
 		ChallengeB64URL: base64.RawURLEncoding.EncodeToString([]byte("bad-origin-chal")),
@@ -207,5 +207,26 @@ func TestDiscoverAndAssertWebAuthnPRFOverHIDAndNFC(t *testing.T) {
 		Origin:          "https://evil.example.org",
 	}, nil); err == nil {
 		t.Fatal("expected origin/RPID mismatch error, got nil")
+	}
+}
+
+func TestConfirmPresence(t *testing.T) {
+	ctx := t.Context()
+	auth := ctaptest.New()
+	hidSvc := hidtest.Use(t)
+	hidSvc.AddDevice(hid.DeviceInfo{
+		Path:      "/dev/hidraw-presence0",
+		VendorID:  0x1050,
+		ProductID: 0x0407,
+		UsagePage: hid.UsagePageFIDO,
+		Usage:     hid.UsageFIDO,
+		Product:   "Virtual Presence Key",
+	}, auth.HIDHandler())
+
+	if err := fido.ConfirmPresence(ctx, "", "hid"); err != nil {
+		t.Fatalf("ConfirmPresence: %v", err)
+	}
+	if auth.WinkCount() < 1 {
+		t.Fatalf("expected WinkCount >= 1, got %d", auth.WinkCount())
 	}
 }

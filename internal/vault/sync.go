@@ -8,10 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/smartcard-go/daemonkit/memsec"
+
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // Sync fetches encrypted vault data from Bitwarden, skipping the full /sync
@@ -35,38 +36,15 @@ func (v *Vault) sync(ctx context.Context, force, resetIdle bool) (bool, error) {
 	prevRev := v.lastRevisionDate
 	v.mu.RUnlock()
 
-	var latestRev string
-	revUnsupported := false
-	if !force && hasSynced && prevRev != "" {
-		rev, revErr := withAuthedAPIOpts(v, ctx, resetIdle, func(ctx context.Context, client *bwapi.Client, accessToken string) (string, error) {
-			return client.RevisionDate(ctx, accessToken)
-		})
-		if revErr == nil {
-			latestRev = rev
-			if rev != "" && rev == prevRev {
-				v.mu.Lock()
-				if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
-					v.mu.Unlock()
-					return false, ErrLocked
-				}
-				v.lastSync = v.now()
-				if resetIdle {
-					v.resetIdleTimerLocked()
-				}
-				v.mu.Unlock()
-				return false, nil
-			}
-		} else {
-			if apiErr, ok := errors.AsType[*bwapi.APIError](revErr); ok &&
-				(apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed || apiErr.StatusCode == http.StatusNotImplemented) {
-				revUnsupported = true
-			} else {
-				return false, revErr
-			}
-		}
+	latestRev, revUnsupported, unchanged, err := v.checkRevisionUnchanged(ctx, force, hasSynced, prevRev, resetIdle)
+	if err != nil {
+		return false, err
+	}
+	if unchanged {
+		return false, nil
 	}
 
-	syncResp, err := withAuthedAPIOpts(v, ctx, resetIdle, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.SyncResponse, error) {
+	syncResp, err := withAuthedAPIOpts(ctx, v, resetIdle, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.SyncResponse, error) {
 		return client.Sync(ctx, accessToken)
 	})
 	if err != nil {
@@ -74,7 +52,7 @@ func (v *Vault) sync(ctx context.Context, force, resetIdle bool) (bool, error) {
 	}
 
 	if latestRev == "" && !revUnsupported {
-		if rev, rerr := withAuthedAPIOpts(v, ctx, false, func(ctx context.Context, client *bwapi.Client, accessToken string) (string, error) {
+		if rev, rerr := withAuthedAPIOpts(ctx, v, false, func(ctx context.Context, client *bwapi.Client, accessToken string) (string, error) {
 			return client.RevisionDate(ctx, accessToken)
 		}); rerr == nil && rev != "" {
 			latestRev = rev
@@ -82,11 +60,10 @@ func (v *Vault) sync(ctx context.Context, force, resetIdle bool) (bool, error) {
 	}
 
 	activeCiphers := make([]bwapi.CipherResponse, 0, len(syncResp.Ciphers))
-	for _, c := range syncResp.Ciphers {
-		if c.DeletedDate != "" {
-			continue
+	for i := range syncResp.Ciphers {
+		if syncResp.Ciphers[i].DeletedDate == "" {
+			activeCiphers = append(activeCiphers, syncResp.Ciphers[i])
 		}
-		activeCiphers = append(activeCiphers, c)
 	}
 
 	v.mu.Lock()
@@ -100,72 +77,117 @@ func (v *Vault) sync(ctx context.Context, force, resetIdle bool) (bool, error) {
 	if latestRev != "" {
 		v.lastRevisionDate = latestRev
 	}
-
 	if syncResp.Profile != nil {
-		if syncResp.Profile.Email != "" && v.email == "" {
-			v.email = strings.ToLower(strings.TrimSpace(syncResp.Profile.Email))
-		}
-		if v.encProtectedKey == "" && syncResp.Profile.Key != "" {
-			v.encProtectedKey = syncResp.Profile.Key
-		}
-		if wp := syncResp.Profile.WrappedPrivateKey(); wp != "" && v.rsaPrivKey == nil {
-			v.encRSAPrivKey = wp
-			_, _ = v.userSymKey.OpenDo(func(plain []byte) (struct{}, error) {
-				sym, err := bwcrypto.ParseSymKey(plain)
-				if err != nil {
-					return struct{}{}, err
-				}
-				defer sym.Clear()
-				privDER, err := bwcrypto.DecryptSym(wp, sym)
-				if err != nil {
-					return struct{}{}, err
-				}
-				sec, serr := memsec.NewSecret(privDER)
-				memsec.WipeBytes(privDER)
-				if serr == nil {
-					v.rsaPrivKey = sec
-				}
-				return struct{}{}, serr
-			})
-		}
-		orgs := syncResp.Profile.Organizations
-		if len(syncResp.Profile.OrganizationsNew) > 0 {
-			orgs = append(orgs, syncResp.Profile.OrganizationsNew...)
-		}
-		if v.rsaPrivKey != nil && len(orgs) > 0 {
-			_, _ = v.rsaPrivKey.OpenDo(func(privDER []byte) (struct{}, error) {
-				rsaPriv, err := bwcrypto.ParseRSAPrivateKey(privDER)
-				if err != nil {
-					return struct{}{}, err
-				}
-				for _, org := range orgs {
-					if org.ID == "" || org.Key == "" {
-						continue
-					}
-					v.encOrgKeys[org.ID] = org.Key
-					okBytes, oerr := bwcrypto.DecryptRSA(org.Key, rsaPriv)
-					if oerr != nil {
-						continue
-					}
-					sec, serr := memsec.NewSecret(okBytes)
-					memsec.WipeBytes(okBytes)
-					if serr == nil {
-						if prev, ok := v.orgKeys[org.ID]; ok {
-							prev.Destroy()
-						}
-						v.orgKeys[org.ID] = sec
-					}
-				}
-				return struct{}{}, nil
-			})
-		}
+		v.applySyncProfileLocked(syncResp.Profile)
 	}
-
 	if resetIdle {
 		v.resetIdleTimerLocked()
 	}
 	memsec.PurgeSecretHeap()
 	return true, nil
+}
+
+func (v *Vault) checkRevisionUnchanged(ctx context.Context, force, hasSynced bool, prevRev string, resetIdle bool) (latestRev string, revUnsupported, unchanged bool, err error) {
+	if force || !hasSynced || prevRev == "" {
+		return "", false, false, nil
+	}
+	rev, revErr := withAuthedAPIOpts(ctx, v, resetIdle, func(ctx context.Context, client *bwapi.Client, accessToken string) (string, error) {
+		return client.RevisionDate(ctx, accessToken)
+	})
+	if revErr != nil {
+		if apiErr, ok := errors.AsType[*bwapi.APIError](revErr); ok && isRevisionUnsupportedStatus(apiErr.StatusCode) {
+			return "", true, false, nil
+		}
+		return "", false, false, revErr
+	}
+	if rev == "" || rev != prevRev {
+		return rev, false, false, nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
+		return "", false, false, ErrLocked
+	}
+	v.lastSync = v.now()
+	if resetIdle {
+		v.resetIdleTimerLocked()
+	}
+	return rev, false, true, nil
+}
+
+func isRevisionUnsupportedStatus(code int) bool {
+	return code == http.StatusNotFound || code == http.StatusMethodNotAllowed || code == http.StatusNotImplemented
+}
+
+func (v *Vault) applySyncProfileLocked(profile *bwapi.ProfileResponse) {
+	if profile.Email != "" && v.email == "" {
+		v.email = strings.ToLower(strings.TrimSpace(profile.Email))
+	}
+	if v.encProtectedKey == "" && profile.Key != "" {
+		v.encProtectedKey = profile.Key
+	}
+	if wp := profile.WrappedPrivateKey(); wp != "" && v.rsaPrivKey == nil {
+		v.encRSAPrivKey = wp
+		v.rsaPrivKey = unwrapRSAPrivateKey(v.userSymKey, wp)
+	}
+	orgs := profile.Organizations
+	if len(profile.OrganizationsNew) > 0 {
+		orgs = append(orgs, profile.OrganizationsNew...)
+	}
+	if v.rsaPrivKey != nil && len(orgs) > 0 {
+		v.unwrapSyncOrgKeysLocked(orgs)
+	}
+}
+
+func unwrapRSAPrivateKey(userSymKey *memsec.Secret, wrapped string) *memsec.Secret {
+	var sec *memsec.Secret
+	_, _ = userSymKey.OpenDo(func(plain []byte) (struct{}, error) {
+		sym, err := bwcrypto.ParseSymKey(plain)
+		if err != nil {
+			return struct{}{}, err
+		}
+		defer sym.Clear()
+		privDER, err := bwcrypto.DecryptSym(wrapped, sym)
+		if err != nil {
+			return struct{}{}, err
+		}
+		defer memsec.WipeBytes(privDER)
+		s, serr := memsec.NewSecret(privDER)
+		if serr == nil {
+			sec = s
+		}
+		return struct{}{}, serr
+	})
+	return sec
+}
+
+func (v *Vault) unwrapSyncOrgKeysLocked(orgs []bwapi.ProfileOrganization) {
+	_, _ = v.rsaPrivKey.OpenDo(func(privDER []byte) (struct{}, error) {
+		rsaPriv, err := bwcrypto.ParseRSAPrivateKey(privDER)
+		if err != nil {
+			return struct{}{}, err
+		}
+		for _, org := range orgs {
+			if org.ID == "" || org.Key == "" {
+				continue
+			}
+			v.encOrgKeys[org.ID] = org.Key
+			okBytes, oerr := bwcrypto.DecryptRSA(org.Key, rsaPriv)
+			if oerr != nil {
+				continue
+			}
+			sec, serr := memsec.NewSecret(okBytes)
+			memsec.WipeBytes(okBytes)
+			if serr != nil {
+				continue
+			}
+			if prev, ok := v.orgKeys[org.ID]; ok {
+				prev.Destroy()
+			}
+			v.orgKeys[org.ID] = sec
+		}
+		return struct{}{}, nil
+	})
 }
 
 // StartBackgroundSync launches a background loop that polls /accounts/revision-date
@@ -202,12 +224,12 @@ func (v *Vault) StartBackgroundSync(ctx context.Context) <-chan struct{} {
 						continue
 					}
 					if v.logger != nil {
-						v.logger.Warn("background vault sync failed", "error", err)
+						v.logger.WarnContext(ctx, "background vault sync failed", "error", err)
 					}
 					continue
 				}
 				if synced && v.logger != nil {
-					v.logger.Info("background vault sync completed")
+					v.logger.InfoContext(ctx, "background vault sync completed")
 				}
 			}
 		}

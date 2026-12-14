@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -16,15 +17,17 @@ import (
 	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
 
+	"github.com/smartcard-go/daemonkit/ipc"
+	"github.com/smartcard-go/daemonkit/memsec"
+	"github.com/smartcard-go/daemonkit/syslock"
+
 	"github.com/smartcard-go/bitwarden/internal/config"
+	"github.com/smartcard-go/bitwarden/internal/fido"
 	"github.com/smartcard-go/bitwarden/internal/sandbox"
 	"github.com/smartcard-go/bitwarden/internal/server"
 	"github.com/smartcard-go/bitwarden/internal/sshagent"
 	"github.com/smartcard-go/bitwarden/internal/state"
 	"github.com/smartcard-go/bitwarden/internal/vault"
-	"github.com/smartcard-go/daemonkit/ipc"
-	"github.com/smartcard-go/daemonkit/memsec"
-	"github.com/smartcard-go/daemonkit/syslock"
 )
 
 var (
@@ -63,6 +66,7 @@ type flags struct {
 	fidoTransport     string
 	fidoDevice        string
 	sshAgentSocket    string
+	sshAgentConfirm   bool
 }
 
 func newRootCmd() *cobra.Command {
@@ -94,6 +98,7 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&f.fidoTransport, "fido-transport", "auto", "default FIDO transport: auto, hid, or nfc")
 	pf.StringVar(&f.fidoDevice, "fido-device", "", "default FIDO device selector")
 	pf.StringVar(&f.sshAgentSocket, "ssh-agent-socket", "", "Unix domain socket path for read-only OpenSSH ssh-agent (empty disables)")
+	pf.BoolVar(&f.sshAgentConfirm, "ssh-agent-confirm", false, "require FIDO2 authenticator touch confirmation for each ssh-agent signature")
 
 	serveCmd := &cobra.Command{
 		Use:   "serve",
@@ -136,10 +141,10 @@ func newRootCmd() *cobra.Command {
 			}
 			s.Row("Lock timeout", cfg.LockTimeout.String())
 			s.Row("Max unlock duration", cfg.MaxUnlockDuration.String())
-			s.Row("Max unlock attempts", fmt.Sprintf("%d", cfg.MaxUnlockAttempts))
+			s.Row("Max unlock attempts", strconv.Itoa(cfg.MaxUnlockAttempts))
 			s.Row("Sync interval", cfg.SyncInterval.String())
-			s.Row("Lock on screen lock", fmt.Sprintf("%v", cfg.LockOnScreenLock))
-			s.Row("Lock on sleep", fmt.Sprintf("%v", cfg.LockOnSleep))
+			s.Row("Lock on screen lock", strconv.FormatBool(cfg.LockOnScreenLock))
+			s.Row("Lock on sleep", strconv.FormatBool(cfg.LockOnSleep))
 			s.Row("State dir", cfg.StateDir)
 			s.Row("FIDO transport", cfg.FidoTransport)
 			if cfg.FidoDevice != "" {
@@ -148,6 +153,7 @@ func newRootCmd() *cobra.Command {
 			if cfg.SSHAgentSocket != "" {
 				s.Row("SSH agent socket", cfg.SSHAgentSocket)
 			}
+			s.Row("SSH agent confirm", strconv.FormatBool(cfg.SSHAgentConfirm))
 			if len(cfg.AllowExes) > 0 {
 				s.Row("Allowed exes", strings.Join(cfg.AllowExes, ", "))
 			}
@@ -204,7 +210,7 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		return err
 	}
 
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL:     cfg.ServerURL,
 		DefaultRegion:        cfg.Region,
 		DefaultFidoTransport: cfg.FidoTransport,
@@ -256,6 +262,7 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		"lock_on_screen_lock", cfg.LockOnScreenLock,
 		"lock_on_sleep", cfg.LockOnSleep,
 		"ssh_agent_socket", cfg.SSHAgentSocket,
+		"ssh_agent_confirm", cfg.SSHAgentConfirm,
 	)
 
 	if cfg.SSHAgentSocket == "" {
@@ -268,6 +275,13 @@ func runServe(cmd *cobra.Command, f *flags) error {
 
 	serveCtx, cancelServe := context.WithCancel(cmd.Context())
 	defer cancelServe()
+
+	var confirmSign sshagent.ConfirmSignFunc
+	if cfg.SSHAgentConfirm {
+		confirmSign = func(ctx context.Context, _, _ string, _ *ipc.PeerCred) error {
+			return fido.ConfirmPresence(ctx, cfg.FidoDevice, cfg.FidoTransport)
+		}
+	}
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -282,6 +296,7 @@ func runServe(cmd *cobra.Command, f *flags) error {
 			Vault:       v,
 			Logger:      logger,
 			AllowedExes: cfg.SSHAgentAllowExes,
+			ConfirmSign: confirmSign,
 		})
 	}()
 

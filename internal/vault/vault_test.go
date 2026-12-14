@@ -18,12 +18,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/smartcard-go/daemonkit/ipc"
+	"github.com/smartcard-go/daemonkit/memsec"
+
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
 	"github.com/smartcard-go/bitwarden/internal/vault"
-	"github.com/smartcard-go/daemonkit/ipc"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 type vaultTestFixture struct {
@@ -135,7 +136,7 @@ func TestAutoLockTimeoutWithSynctest(t *testing.T) {
 		srv := httptest.NewTestServer(t, fx.mux)
 		defer srv.Close()
 
-		v := vault.New(vault.Options{
+		v := vault.New(&vault.Options{
 			DefaultServerURL:  srv.URL,
 			AllowInsecureHTTP: true,
 			LockTimeout:       5 * time.Minute,
@@ -187,7 +188,7 @@ func TestMaxUnlockDurationAndLockWithReasonWithSynctest(t *testing.T) {
 		srv := httptest.NewTestServer(t, fx.mux)
 		defer srv.Close()
 
-		v := vault.New(vault.Options{
+		v := vault.New(&vault.Options{
 			DefaultServerURL:  srv.URL,
 			AllowInsecureHTTP: true,
 			LockTimeout:       5 * time.Minute,
@@ -362,7 +363,7 @@ func TestVaultGetItemFieldSelectors(t *testing.T) {
 	hs := httptest.NewServer(mux)
 	defer hs.Close()
 
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL:  hs.URL,
 		AllowInsecureHTTP: true,
 		DeviceID:          "dev-sel",
@@ -509,7 +510,7 @@ func TestVaultCRUDAndSSHKeyDecryption(t *testing.T) {
 		Type:     5,
 		FolderID: "fld-1",
 		Name:     enc("Work SSH Key"),
-		SshKey: &bwapi.SSHKeyAPI{
+		SSHKey: &bwapi.SSHKeyAPI{
 			PrivateKey:     enc(privPEM),
 			PublicKey:      enc(pubAuth),
 			KeyFingerprint: enc(fp),
@@ -594,7 +595,7 @@ func TestVaultCRUDAndSSHKeyDecryption(t *testing.T) {
 			SecureNote:     req.SecureNote,
 			Card:           req.Card,
 			Identity:       req.Identity,
-			SshKey:         req.SshKey,
+			SSHKey:         req.SSHKey,
 			Fields:         req.Fields,
 		}
 		ciphers = append(ciphers, resp)
@@ -627,7 +628,7 @@ func TestVaultCRUDAndSSHKeyDecryption(t *testing.T) {
 			SecureNote: req.SecureNote,
 			Card:       req.Card,
 			Identity:   req.Identity,
-			SshKey:     req.SshKey,
+			SSHKey:     req.SSHKey,
 			Fields:     req.Fields,
 		}
 		_ = json.MarshalWrite(w, resp)
@@ -650,7 +651,7 @@ func TestVaultCRUDAndSSHKeyDecryption(t *testing.T) {
 	hs := httptest.NewServer(mux)
 	defer hs.Close()
 
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL:  hs.URL,
 		AllowInsecureHTTP: true,
 		DeviceID:          "crud-dev",
@@ -878,7 +879,7 @@ func TestVaultConditionalSyncAndForce(t *testing.T) {
 	hs := httptest.NewServer(mux)
 	defer hs.Close()
 
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL:  hs.URL,
 		AllowInsecureHTTP: true,
 		DeviceID:          "sync-dev",
@@ -1013,7 +1014,7 @@ func TestVaultBackgroundSyncDoesNotResetIdleLock(t *testing.T) {
 	hs := httptest.NewServer(mux)
 	defer hs.Close()
 
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL:  hs.URL,
 		AllowInsecureHTTP: true,
 		LockTimeout:       250 * time.Millisecond,
@@ -1122,7 +1123,7 @@ func TestVaultUnlockBackoffAndMaxAttemptsPurge(t *testing.T) {
 	defer hs.Close()
 
 	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
-	v := vault.New(vault.Options{
+	v := vault.New(&vault.Options{
 		DefaultServerURL:  hs.URL,
 		AllowInsecureHTTP: true,
 		MaxUnlockAttempts: 3,

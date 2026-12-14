@@ -8,22 +8,26 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
+	"net/http"
 	"slices"
 
 	"connectrpc.com/connect/v2"
 	"github.com/smartcard-go/ctap"
+
+	"github.com/smartcard-go/daemonkit/ipc"
+	"github.com/smartcard-go/daemonkit/memsec"
 
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/fido"
 	"github.com/smartcard-go/bitwarden/internal/vault"
-	"github.com/smartcard-go/daemonkit/ipc"
-	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 type authHandler struct {
 	bitwardenv1connect.UnimplementedAuthServiceHandler
+
 	vault  *vault.Vault
 	logger *slog.Logger
 }
@@ -102,52 +106,7 @@ func (h *authHandler) LoginPassword(ctx context.Context, stream bitwardenv1conne
 				isNewDevice,
 			)
 		case *bitwardenv1.LoginPasswordRequest_TwoFactorWebauthn:
-			if tf.WebAuthnOptions == nil {
-				return connect.NewError(connect.CodeFailedPrecondition, "server did not issue a WebAuthn 2FA challenge")
-			}
-			ep := pending.Endpoints()
-			rpID := tf.WebAuthnOptions.RPID
-			if rpID == "" {
-				rpID = ep.RPID
-			}
-			cb := &fidoStreamCallbacks{
-				selectMessage: "Select a FIDO authenticator for 2FA",
-				pinMessage:    "Enter FIDO2 PIN for 2FA",
-				send: func(ev *bitwardenv1.FidoEvent) error {
-					return stream.Send(&bitwardenv1.LoginPasswordResponse{
-						Step: &bitwardenv1.LoginPasswordResponse_FidoEvent{FidoEvent: ev},
-					})
-				},
-				recv: func() (*bitwardenv1.FidoInput, error) {
-					msg, err := stream.Receive()
-					if err != nil {
-						return nil, err
-					}
-					in := msg.GetFidoInput()
-					if in == nil {
-						return nil, connect.NewError(connect.CodeInvalidArgument, "expected fido_input")
-					}
-					return in, nil
-				},
-			}
-			res, aerr := fido.AssertWebAuthn(ctx, fido.AssertOptions{
-				DeviceSelector:   step.TwoFactorWebauthn.DeviceSelector,
-				Transport:        step.TwoFactorWebauthn.Transport,
-				ChallengeB64URL:  tf.WebAuthnOptions.Challenge,
-				RPID:             rpID,
-				Origin:           ep.Origin,
-				AllowCredentials: tf.WebAuthnOptions.AllowCredentials,
-				UserVerification: tf.WebAuthnOptions.UserVerification,
-				WithPRF:          false,
-			}, cb)
-			if aerr != nil {
-				return mapFidoError(aerr)
-			}
-			rawToken, merr := json.Marshal(res.TwoFactorPayload)
-			if merr != nil {
-				return connect.Errorf(connect.CodeInternal, "marshal WebAuthn 2FA token: %v", merr)
-			}
-			err = h.vault.CompletePasswordLogin2FA(ctx, pending, bwapi.TwoFactorWebAuthn, string(rawToken), false, false)
+			err = h.handleTwoFactorWebAuthn(ctx, stream, pending, tf, step.TwoFactorWebauthn)
 		default:
 			return connect.NewError(connect.CodeInvalidArgument, "expected two_factor_code or two_factor_webauthn")
 		}
@@ -165,6 +124,61 @@ func (h *authHandler) LoginPassword(ctx context.Context, stream bitwardenv1conne
 		}
 		return mapAuthError(err)
 	}
+}
+
+func (h *authHandler) handleTwoFactorWebAuthn(
+	ctx context.Context,
+	stream bitwardenv1connect.AuthServiceLoginPasswordServerStream,
+	pending *vault.PendingPasswordLogin,
+	tf *bwapi.TwoFactorRequiredError,
+	req *bitwardenv1.TwoFactorWebAuthn,
+) error {
+	if tf.WebAuthnOptions == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, "server did not issue a WebAuthn 2FA challenge")
+	}
+	ep := pending.Endpoints()
+	rpID := tf.WebAuthnOptions.RPID
+	if rpID == "" {
+		rpID = ep.RPID
+	}
+	cb := &fidoStreamCallbacks{
+		selectMessage: "Select a FIDO authenticator for 2FA",
+		pinMessage:    "Enter FIDO2 PIN for 2FA",
+		send: func(ev *bitwardenv1.FidoEvent) error {
+			return stream.Send(&bitwardenv1.LoginPasswordResponse{
+				Step: &bitwardenv1.LoginPasswordResponse_FidoEvent{FidoEvent: ev},
+			})
+		},
+		recv: func() (*bitwardenv1.FidoInput, error) {
+			msg, err := stream.Receive()
+			if err != nil {
+				return nil, err
+			}
+			in := msg.GetFidoInput()
+			if in == nil {
+				return nil, connect.NewError(connect.CodeInvalidArgument, "expected fido_input")
+			}
+			return in, nil
+		},
+	}
+	res, aerr := fido.AssertWebAuthn(ctx, &fido.AssertOptions{
+		DeviceSelector:   req.DeviceSelector,
+		Transport:        req.Transport,
+		ChallengeB64URL:  tf.WebAuthnOptions.Challenge,
+		RPID:             rpID,
+		Origin:           ep.Origin,
+		AllowCredentials: tf.WebAuthnOptions.AllowCredentials,
+		UserVerification: tf.WebAuthnOptions.UserVerification,
+		WithPRF:          false,
+	}, cb)
+	if aerr != nil {
+		return mapFidoError(aerr)
+	}
+	rawToken, merr := json.Marshal(res.TwoFactorPayload)
+	if merr != nil {
+		return connect.Errorf(connect.CodeInternal, "marshal WebAuthn 2FA token: %v", merr)
+	}
+	return h.vault.CompletePasswordLogin2FA(ctx, pending, bwapi.TwoFactorWebAuthn, string(rawToken), false, false)
 }
 
 func (h *authHandler) LoginFidoPrf(ctx context.Context, stream bitwardenv1connect.AuthServiceLoginFidoPrfServerStream) error {
@@ -274,7 +288,7 @@ func (h *authHandler) Logout(ctx context.Context, _ *bitwardenv1.LogoutRequest) 
 	}, nil
 }
 
-func (h *authHandler) ListFidoDevices(ctx context.Context, req *bitwardenv1.ListFidoDevicesRequest) (*bitwardenv1.ListFidoDevicesResponse, error) {
+func (*authHandler) ListFidoDevices(ctx context.Context, req *bitwardenv1.ListFidoDevicesRequest) (*bitwardenv1.ListFidoDevicesResponse, error) {
 	devs, err := fido.Discover(ctx, req.Transport)
 	if err != nil {
 		return nil, mapFidoError(err)
@@ -317,7 +331,7 @@ func (c *fidoStreamCallbacks) RequestPIN(_ context.Context, retriesLeft int) ([]
 	}
 	if err := c.send(&bitwardenv1.FidoEvent{
 		Kind:        bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_PIN_REQUIRED,
-		RetriesLeft: int32(retriesLeft),
+		RetriesLeft: clampInt32(retriesLeft),
 		Message:     msg,
 	}); err != nil {
 		return nil, err
@@ -349,7 +363,7 @@ func fidoDevicesToProto(devs []fido.DeviceInfo) []*bitwardenv1.FidoDevice {
 	out := make([]*bitwardenv1.FidoDevice, 0, len(devs))
 	for _, d := range devs {
 		out = append(out, &bitwardenv1.FidoDevice{
-			Index:        int32(d.Descriptor.Index),
+			Index:        clampInt32(d.Descriptor.Index),
 			Transport:    string(d.Descriptor.Transport),
 			Path:         d.Descriptor.Path,
 			Name:         d.Descriptor.Name,
@@ -413,7 +427,7 @@ func mapAuthError(err error) error {
 		return cerr
 	}
 	if apiErr, ok := errors.AsType[*bwapi.APIError](err); ok {
-		if apiErr.StatusCode == 400 || apiErr.StatusCode == 401 {
+		if apiErr.StatusCode == http.StatusBadRequest || apiErr.StatusCode == http.StatusUnauthorized {
 			return connect.NewError(connect.CodeUnauthenticated, apiErr.Error())
 		}
 		return connect.NewError(connect.CodeUnavailable, apiErr.Error())
@@ -421,11 +435,20 @@ func mapAuthError(err error) error {
 	if errors.Is(err, ctap.ErrNotFound) || errors.Is(err, fido.ErrNoDevices) {
 		return connect.NewError(connect.CodeNotFound, err.Error())
 	}
-	var se ctap.StatusError
-	if errors.As(err, &se) {
+	if _, ok := errors.AsType[ctap.StatusError](err); ok {
 		return connect.NewError(connect.CodeUnauthenticated, fmt.Sprintf("fido error: %v", err))
 	}
 	return connect.NewError(connect.CodeInternal, err.Error())
+}
+
+func clampInt32(n int) int32 {
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(n)
 }
 
 func mapFidoError(err error) error {

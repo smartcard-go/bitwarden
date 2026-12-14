@@ -57,7 +57,7 @@ func (a *App) runGitCredentialGet(ctx context.Context) error {
 		reqHostOnly = strings.ToLower(u.Hostname())
 	}
 
-	resp, err := withAutoUnlock(a, ctx, func(rpcCtx context.Context) (*bitwardenv1.ListItemsResponse, error) {
+	resp, err := withAutoUnlock(ctx, a, func(rpcCtx context.Context) (*bitwardenv1.ListItemsResponse, error) {
 		_, vc := a.clients()
 		return vc.ListItems(rpcCtx, &bitwardenv1.ListItemsRequest{
 			Type: bitwardenv1.CipherType_CIPHER_TYPE_LOGIN,
@@ -83,7 +83,7 @@ func (a *App) runGitCredentialGet(ctx context.Context) error {
 		return nil
 	}
 
-	detailResp, err := withAutoUnlock(a, ctx, func(rpcCtx context.Context) (*bitwardenv1.GetItemResponse, error) {
+	detailResp, err := withAutoUnlock(ctx, a, func(rpcCtx context.Context) (*bitwardenv1.GetItemResponse, error) {
 		_, vc := a.clients()
 		return vc.GetItem(rpcCtx, &bitwardenv1.GetItemRequest{Query: best.Id})
 	})
@@ -139,7 +139,7 @@ func parseGitCredentialInput(r bufioReaderOrIO) gitCredInput {
 	return in
 }
 
-type bufioReaderOrIO = interface{ Read([]byte) (int, error) }
+type bufioReaderOrIO = interface{ Read(p []byte) (int, error) }
 
 func scoreGitCredentialItem(it *bitwardenv1.ItemSummary, in gitCredInput, reqHostPort, reqHostOnly string) int {
 	best := 0
@@ -159,7 +159,7 @@ func scoreGitCredentialItem(it *bitwardenv1.ItemSummary, in gitCredInput, reqHos
 		uHostPort := strings.ToLower(u.Host)
 		uHostOnly := strings.ToLower(u.Hostname())
 
-		score := 0
+		var score int
 		switch {
 		case uHostPort == reqHostPort:
 			score = 12

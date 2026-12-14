@@ -10,6 +10,7 @@ tool (
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
 	connectrpc.com/connect/v2 v2.2.0
+	github.com/ebitengine/purego v0.11.3
 	github.com/landlock-lsm/go-landlock v0.11.2
 	github.com/pquerna/otp v1.5.0
 	github.com/smartcard-go/clikit v0.0.0-20261214100715-a43ac227bb85
@@ -34,7 +35,6 @@ require (
 	github.com/awnumar/memguard v0.23.0 // indirect
 	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc // indirect
 	github.com/coder/websocket v1.8.15 // indirect
-	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect

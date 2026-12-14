@@ -102,7 +102,8 @@ func ParseTransport(t string) (ctap.TransportKind, error) {
 
 func fromWebAuthnDevices(devs []webauthn.DeviceInfo) []DeviceInfo {
 	out := make([]DeviceInfo, 0, len(devs))
-	for _, d := range devs {
+	for i := range devs {
+		d := &devs[i]
 		di := DeviceInfo{Descriptor: d.Descriptor}
 		if d.Info != nil {
 			di.SupportsPRF = d.Info.SupportsExtension("hmac-secret")
@@ -154,7 +155,10 @@ func SelectDevice(ctx context.Context, devices []DeviceInfo, selector string, cb
 
 // AssertWebAuthn performs a WebAuthn GetAssertion via smartcard-go/webauthn,
 // optionally evaluating WebAuthn Level 3 PRF for Bitwarden vault decryption.
-func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks) (*AssertionResult, error) {
+func AssertWebAuthn(ctx context.Context, opts *AssertOptions, cb PromptCallbacks) (*AssertionResult, error) {
+	if opts == nil {
+		return nil, errors.New("fido: options must not be nil")
+	}
 	if opts.ChallengeB64URL == "" {
 		return nil, errors.New("fido: challenge must not be empty")
 	}
@@ -178,77 +182,10 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 		return nil, err
 	}
 
-	var attempts int
-	var touchOnce sync.Once
 	prefID := strings.TrimRight(opts.PreferredCredentialID, "=")
-
 	clientOpts := []webauthn.ClientOption{
 		webauthn.WithTransport(kind),
-		webauthn.WithInteraction(&webauthn.Callbacks{
-			OnSelectDevice: func(ctx context.Context, devs []webauthn.DeviceInfo) (webauthn.DeviceInfo, error) {
-				if len(devs) == 0 {
-					return webauthn.DeviceInfo{}, ErrNoDevices
-				}
-				if cb == nil {
-					return webauthn.DeviceInfo{}, fmt.Errorf("fido: %d authenticators found; specify --device", len(devs))
-				}
-				chosen, err := cb.SelectDevice(ctx, fromWebAuthnDevices(devs))
-				if err != nil {
-					return webauthn.DeviceInfo{}, err
-				}
-				for _, d := range devs {
-					if (chosen.Path != "" && d.Path == chosen.Path) || (chosen.Path == "" && d.Name == chosen.Name) {
-						return d, nil
-					}
-				}
-				return devs[0], nil
-			},
-			OnPromptPIN: func(ctx context.Context, info webauthn.PINPromptInfo) ([]byte, error) {
-				if cb == nil {
-					return nil, errors.New("fido: authenticator requires PIN but no prompt callback is configured")
-				}
-				attempts++
-				if info.LastAttemptFail {
-					if attempts > 3 || (info.Retries >= 0 && info.Retries <= 2) {
-						return nil, errors.New("fido: too many incorrect PIN attempts")
-					}
-					_ = cb.NotifyInfo(ctx, "Incorrect FIDO PIN, try again.")
-				}
-				pin, perr := cb.RequestPIN(ctx, info.Retries)
-				if perr != nil {
-					return nil, perr
-				}
-				if len(pin) == 0 {
-					return nil, errors.New("fido: PIN entry canceled")
-				}
-				return pin, nil
-			},
-			OnTouch: func(ctx context.Context, dev webauthn.DeviceInfo) {
-				if cb == nil {
-					return
-				}
-				name := dev.Name
-				if name == "" {
-					name = "security key"
-				}
-				touchOnce.Do(func() {
-					_ = cb.NotifyTouch(ctx, fmt.Sprintf("Touch your security key (%s) to confirm...", name))
-				})
-			},
-			OnSelectCredential: func(_ context.Context, candidates []webauthn.CredentialCandidate) (webauthn.CredentialCandidate, error) {
-				if len(candidates) == 0 {
-					return webauthn.CredentialCandidate{}, webauthn.ErrNoCredentials
-				}
-				if prefID != "" {
-					for _, cand := range candidates {
-						if cand.ID.String() == prefID {
-							return cand, nil
-						}
-					}
-				}
-				return candidates[0], nil
-			},
-		}),
+		webauthn.WithInteraction(buildWebAuthnCallbacks(prefID, cb)),
 	}
 	if sel := strings.TrimSpace(opts.DeviceSelector); sel != "" {
 		clientOpts = append(clientOpts, webauthn.WithDeviceSelector(sel))
@@ -338,6 +275,93 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 	}, nil
 }
 
+func buildWebAuthnCallbacks(prefID string, cb PromptCallbacks) *webauthn.Callbacks {
+	var attempts int
+	var touchOnce sync.Once
+	return &webauthn.Callbacks{
+		OnSelectDevice: func(ctx context.Context, devs []webauthn.DeviceInfo) (webauthn.DeviceInfo, error) {
+			return selectWebAuthnDevice(ctx, devs, cb)
+		},
+		OnPromptPIN: func(ctx context.Context, info webauthn.PINPromptInfo) ([]byte, error) {
+			return promptWebAuthnPIN(ctx, &info, &attempts, cb)
+		},
+		OnTouch: func(ctx context.Context, dev webauthn.DeviceInfo) {
+			notifyWebAuthnTouch(ctx, &dev, &touchOnce, cb)
+		},
+		OnSelectCredential: func(_ context.Context, candidates []webauthn.CredentialCandidate) (webauthn.CredentialCandidate, error) {
+			return selectWebAuthnCredential(candidates, prefID)
+		},
+	}
+}
+
+func selectWebAuthnDevice(ctx context.Context, devs []webauthn.DeviceInfo, cb PromptCallbacks) (webauthn.DeviceInfo, error) {
+	if len(devs) == 0 {
+		return webauthn.DeviceInfo{}, ErrNoDevices
+	}
+	if cb == nil {
+		return webauthn.DeviceInfo{}, fmt.Errorf("fido: %d authenticators found; specify --device", len(devs))
+	}
+	chosen, err := cb.SelectDevice(ctx, fromWebAuthnDevices(devs))
+	if err != nil {
+		return webauthn.DeviceInfo{}, err
+	}
+	for i := range devs {
+		d := &devs[i]
+		if (chosen.Path != "" && d.Path == chosen.Path) || (chosen.Path == "" && d.Name == chosen.Name) {
+			return *d, nil
+		}
+	}
+	return devs[0], nil
+}
+
+func promptWebAuthnPIN(ctx context.Context, info *webauthn.PINPromptInfo, attempts *int, cb PromptCallbacks) ([]byte, error) {
+	if cb == nil {
+		return nil, errors.New("fido: authenticator requires PIN but no prompt callback is configured")
+	}
+	*attempts++
+	if info.LastAttemptFail {
+		if *attempts > 3 || (info.Retries >= 0 && info.Retries <= 2) {
+			return nil, errors.New("fido: too many incorrect PIN attempts")
+		}
+		_ = cb.NotifyInfo(ctx, "Incorrect FIDO PIN, try again.")
+	}
+	pin, perr := cb.RequestPIN(ctx, info.Retries)
+	if perr != nil {
+		return nil, perr
+	}
+	if len(pin) == 0 {
+		return nil, errors.New("fido: PIN entry canceled")
+	}
+	return pin, nil
+}
+
+func notifyWebAuthnTouch(ctx context.Context, dev *webauthn.DeviceInfo, touchOnce *sync.Once, cb PromptCallbacks) {
+	if cb == nil {
+		return
+	}
+	name := dev.Name
+	if name == "" {
+		name = "security key"
+	}
+	touchOnce.Do(func() {
+		_ = cb.NotifyTouch(ctx, fmt.Sprintf("Touch your security key (%s) to confirm...", name))
+	})
+}
+
+func selectWebAuthnCredential(candidates []webauthn.CredentialCandidate, prefID string) (webauthn.CredentialCandidate, error) {
+	if len(candidates) == 0 {
+		return webauthn.CredentialCandidate{}, webauthn.ErrNoCredentials
+	}
+	if prefID != "" {
+		for _, cand := range candidates {
+			if cand.ID.String() == prefID {
+				return cand, nil
+			}
+		}
+	}
+	return candidates[0], nil
+}
+
 func decodeAllowList(raw []bwapi.PublicKeyCredentialDescriptor) ([]webauthn.CredentialDescriptor, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -359,4 +383,50 @@ func decodeAllowList(raw []bwapi.PublicKeyCredentialDescriptor) ([]webauthn.Cred
 		})
 	}
 	return out, nil
+}
+
+// ConfirmPresence discovers a FIDO2 authenticator, blinks its LED as a best-effort
+// cue, and requires physical touch confirmation via CTAP 2.1 authenticatorSelection.
+func ConfirmPresence(ctx context.Context, deviceSelector, transport string) error {
+	kind, err := ParseTransport(transport)
+	if err != nil {
+		return err
+	}
+	descs, err := ctap.Discover(ctx, ctap.DiscoverOptions{Transport: kind})
+	if err != nil {
+		return fmt.Errorf("fido: discover authenticators: %w", err)
+	}
+	if len(descs) == 0 {
+		return ErrNoDevices
+	}
+
+	var chosen ctap.DeviceDescriptor
+	if sel := strings.TrimSpace(deviceSelector); sel != "" {
+		chosen, err = ctap.SelectDevice(descs, sel)
+		if err != nil {
+			return err
+		}
+	} else {
+		chosen = descs[0]
+	}
+
+	client, err := ctap.OpenDescriptor(ctx, chosen)
+	if err != nil {
+		return fmt.Errorf("fido: open authenticator %s: %w", chosen.Name, err)
+	}
+	defer func() { _ = client.Close() }()
+
+	_ = client.Wink(ctx)
+	return ConfirmPresenceWithClient(ctx, client)
+}
+
+// ConfirmPresenceWithClient performs CTAP 2.1 physical presence selection on client.
+func ConfirmPresenceWithClient(ctx context.Context, client *ctap.Client) error {
+	if client == nil {
+		return errors.New("fido: CTAP client must not be nil")
+	}
+	if err := client.Selection(ctx); err != nil {
+		return fmt.Errorf("fido: authenticator presence confirmation failed: %w", err)
+	}
+	return nil
 }

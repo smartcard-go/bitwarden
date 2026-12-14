@@ -17,6 +17,7 @@ server:
   lock-on-sleep: true
   device-name: workstation
   # ssh-agent-socket: /run/user/1000/bitwarden-server/ssh-agent.sock # optional read-only OpenSSH agent
+  # ssh-agent-confirm: false # require FIDO2 physical touch per ssh-agent signature
   # allow-exe:
   #   - /usr/local/bin/bitwarden-client
   # ssh-agent-allow-exe:

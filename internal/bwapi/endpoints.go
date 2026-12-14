@@ -54,7 +54,7 @@ func ResolveEndpointsWithOptions(serverURL, region string, opts EndpointOptions)
 		return Endpoints{}, fmt.Errorf("bwapi: server URL %q missing host", serverURL)
 	}
 	scheme := strings.ToLower(u.Scheme)
-	if scheme != "https" && !isLoopbackHTTP(scheme, u.Hostname()) && !(opts.AllowInsecureHTTP && scheme == "http") {
+	if scheme != "https" && !isLoopbackHTTP(scheme, u.Hostname()) && (!opts.AllowInsecureHTTP || scheme != "http") {
 		return Endpoints{}, fmt.Errorf("bwapi: insecure scheme %q for non-local host %q (https required)", scheme, u.Hostname())
 	}
 

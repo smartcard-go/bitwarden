@@ -147,7 +147,7 @@ func GeneratePassphrase(opts PassphraseGenOptions) (string, error) {
 			return "", err
 		}
 		w := passphraseWords[idx]
-		if opts.Capitalize && len(w) > 0 {
+		if opts.Capitalize && w != "" {
 			w = strings.ToUpper(w[:1]) + w[1:]
 		}
 		words[i] = w

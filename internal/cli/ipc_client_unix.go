@@ -36,7 +36,7 @@ func verifySocketPath(socketPath string) error {
 	if !ok {
 		return fmt.Errorf("ipc client: unable to inspect ownership of %s", dir)
 	}
-	expectedUID := uint32(os.Getuid())
+	expectedUID := uint32(os.Getuid()) //nolint:gosec // Process UID fits in uint32 on POSIX systems.
 	if dirSt.Uid != expectedUID {
 		return fmt.Errorf("ipc client: socket directory %s is owned by uid %d, expected %d", dir, dirSt.Uid, expectedUID)
 	}
@@ -73,7 +73,7 @@ func verifyServerConn(uc *net.UnixConn) error {
 	if err != nil {
 		return fmt.Errorf("ipc client: verify server peer credentials: %w", err)
 	}
-	expectedUID := uint32(os.Getuid())
+	expectedUID := uint32(os.Getuid()) //nolint:gosec // Process UID fits in uint32 on POSIX systems.
 	if peer.UID != expectedUID {
 		return fmt.Errorf("ipc client: server peer uid %d (%s pid=%d) does not match current uid %d", peer.UID, peer.Exe, peer.PID, expectedUID)
 	}

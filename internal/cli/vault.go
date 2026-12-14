@@ -58,41 +58,64 @@ func (a *App) syncCmd() *cobra.Command {
 }
 
 type itemSummaryJSON struct {
-	ID             string   `json:"id" yaml:"id"`
-	Name           string   `json:"name" yaml:"name"`
-	Type           string   `json:"type" yaml:"type"`
-	FolderID       string   `json:"folder_id,omitempty" yaml:"folder_id,omitempty"`
-	FolderName     string   `json:"folder_name,omitempty" yaml:"folder_name,omitempty"`
-	Username       string   `json:"username,omitempty" yaml:"username,omitempty"`
-	URIs           []string `json:"uris,omitempty" yaml:"uris,omitempty"`
-	Favorite       bool     `json:"favorite,omitempty" yaml:"favorite,omitempty"`
-	HasTOTP        bool     `json:"has_totp,omitempty" yaml:"has_totp,omitempty"`
-	OrganizationID string   `json:"organization_id,omitempty" yaml:"organization_id,omitempty"`
-	RevisionDate   string   `json:"revision_date,omitempty" yaml:"revision_date,omitempty"`
+	ID               string   `json:"id" yaml:"id"`
+	Name             string   `json:"name" yaml:"name"`
+	Type             string   `json:"type" yaml:"type"`
+	FolderID         string   `json:"folder_id,omitempty" yaml:"folder_id,omitempty"`
+	FolderName       string   `json:"folder_name,omitempty" yaml:"folder_name,omitempty"`
+	Username         string   `json:"username,omitempty" yaml:"username,omitempty"`
+	URIs             []string `json:"uris,omitempty" yaml:"uris,omitempty"`
+	Favorite         bool     `json:"favorite,omitempty" yaml:"favorite,omitempty"`
+	HasTOTP          bool     `json:"has_totp,omitempty" yaml:"has_totp,omitempty"`
+	OrganizationID   string   `json:"organization_id,omitempty" yaml:"organization_id,omitempty"`
+	OrganizationName string   `json:"organization_name,omitempty" yaml:"organization_name,omitempty"`
+	CollectionIDs    []string `json:"collection_ids,omitempty" yaml:"collection_ids,omitempty"`
+	CollectionNames  []string `json:"collection_names,omitempty" yaml:"collection_names,omitempty"`
+	RevisionDate     string   `json:"revision_date,omitempty" yaml:"revision_date,omitempty"`
 }
 
 type itemDetailJSON struct {
-	ID             string              `json:"id" yaml:"id"`
-	Name           string              `json:"name" yaml:"name"`
-	Type           string              `json:"type" yaml:"type"`
-	FolderID       string              `json:"folder_id,omitempty" yaml:"folder_id,omitempty"`
-	FolderName     string              `json:"folder_name,omitempty" yaml:"folder_name,omitempty"`
-	OrganizationID string              `json:"organization_id,omitempty" yaml:"organization_id,omitempty"`
-	Favorite       bool                `json:"favorite,omitempty" yaml:"favorite,omitempty"`
-	Notes          string              `json:"notes,omitempty" yaml:"notes,omitempty"`
-	Login          *loginDetailJSON    `json:"login,omitempty" yaml:"login,omitempty"`
-	Card           *cardDetailJSON     `json:"card,omitempty" yaml:"card,omitempty"`
-	Identity       *identityDetailJSON `json:"identity,omitempty" yaml:"identity,omitempty"`
-	SSHKey         *sshKeyDetailJSON   `json:"ssh_key,omitempty" yaml:"ssh_key,omitempty"`
-	Fields         []customFieldJSON   `json:"fields,omitempty" yaml:"fields,omitempty"`
-	RevisionDate   string              `json:"revision_date,omitempty" yaml:"revision_date,omitempty"`
+	ID               string                    `json:"id" yaml:"id"`
+	Name             string                    `json:"name" yaml:"name"`
+	Type             string                    `json:"type" yaml:"type"`
+	FolderID         string                    `json:"folder_id,omitempty" yaml:"folder_id,omitempty"`
+	FolderName       string                    `json:"folder_name,omitempty" yaml:"folder_name,omitempty"`
+	OrganizationID   string                    `json:"organization_id,omitempty" yaml:"organization_id,omitempty"`
+	OrganizationName string                    `json:"organization_name,omitempty" yaml:"organization_name,omitempty"`
+	CollectionIDs    []string                  `json:"collection_ids,omitempty" yaml:"collection_ids,omitempty"`
+	CollectionNames  []string                  `json:"collection_names,omitempty" yaml:"collection_names,omitempty"`
+	Favorite         bool                      `json:"favorite,omitempty" yaml:"favorite,omitempty"`
+	Reprompt         int32                     `json:"reprompt,omitempty" yaml:"reprompt,omitempty"`
+	Notes            string                    `json:"notes,omitempty" yaml:"notes,omitempty"`
+	Login            *loginDetailJSON          `json:"login,omitempty" yaml:"login,omitempty"`
+	Card             *cardDetailJSON           `json:"card,omitempty" yaml:"card,omitempty"`
+	Identity         *identityDetailJSON       `json:"identity,omitempty" yaml:"identity,omitempty"`
+	SSHKey           *sshKeyDetailJSON         `json:"ssh_key,omitempty" yaml:"ssh_key,omitempty"`
+	Fields           []customFieldJSON         `json:"fields,omitempty" yaml:"fields,omitempty"`
+	PasswordHistory  []passwordHistoryItemJSON `json:"password_history,omitempty" yaml:"password_history,omitempty"`
+	RevisionDate     string                    `json:"revision_date,omitempty" yaml:"revision_date,omitempty"`
+}
+
+type passwordHistoryItemJSON struct {
+	Password     string `json:"password" yaml:"password"`
+	LastUsedDate string `json:"last_used_date,omitempty" yaml:"last_used_date,omitempty"`
+}
+
+type fido2CredentialJSON struct {
+	CredentialID    string `json:"credential_id" yaml:"credential_id"`
+	RPID            string `json:"rp_id,omitempty" yaml:"rp_id,omitempty"`
+	RPName          string `json:"rp_name,omitempty" yaml:"rp_name,omitempty"`
+	UserName        string `json:"user_name,omitempty" yaml:"user_name,omitempty"`
+	UserDisplayName string `json:"user_display_name,omitempty" yaml:"user_display_name,omitempty"`
+	CreationDate    string `json:"creation_date,omitempty" yaml:"creation_date,omitempty"`
 }
 
 type loginDetailJSON struct {
-	Username string   `json:"username,omitempty" yaml:"username,omitempty"`
-	Password string   `json:"password,omitempty" yaml:"password,omitempty"`
-	TOTP     string   `json:"totp,omitempty" yaml:"totp,omitempty"`
-	URIs     []string `json:"uris,omitempty" yaml:"uris,omitempty"`
+	Username         string                `json:"username,omitempty" yaml:"username,omitempty"`
+	Password         string                `json:"password,omitempty" yaml:"password,omitempty"`
+	TOTP             string                `json:"totp,omitempty" yaml:"totp,omitempty"`
+	URIs             []string              `json:"uris,omitempty" yaml:"uris,omitempty"`
+	Fido2Credentials []fido2CredentialJSON `json:"fido2_credentials,omitempty" yaml:"fido2_credentials,omitempty"`
 }
 
 type cardDetailJSON struct {
@@ -132,9 +155,10 @@ type sshKeyDetailJSON struct {
 }
 
 type customFieldJSON struct {
-	Name  string `json:"name" yaml:"name"`
-	Value string `json:"value" yaml:"value"`
-	Type  int32  `json:"type" yaml:"type"`
+	Name     string `json:"name" yaml:"name"`
+	Value    string `json:"value" yaml:"value"`
+	Type     int32  `json:"type" yaml:"type"`
+	LinkedID *int32 `json:"linked_id,omitempty" yaml:"linked_id,omitempty"`
 }
 
 type fieldResultJSON struct {
@@ -155,6 +179,7 @@ func (a *App) itemCmd() *cobra.Command {
 		a.itemGetCmd(),
 		a.itemCreateCmd(),
 		a.itemEditCmd(),
+		a.itemShareCmd(),
 		a.itemDeleteCmd(),
 	)
 	return cmd
@@ -162,10 +187,12 @@ func (a *App) itemCmd() *cobra.Command {
 
 func (a *App) itemListCmd() *cobra.Command {
 	var (
-		search   string
-		folder   string
-		typ      string
-		favorite bool
+		search     string
+		folder     string
+		org        string
+		collection string
+		typ        string
+		favorite   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -177,15 +204,19 @@ func (a *App) itemListCmd() *cobra.Command {
 				return err
 			}
 			return a.runListItems(cmd, &bitwardenv1.ListItemsRequest{
-				Search:       search,
-				FolderId:     folder,
-				Type:         ct,
-				FavoriteOnly: favorite,
+				Search:         search,
+				FolderId:       folder,
+				OrganizationId: org,
+				CollectionId:   collection,
+				Type:           ct,
+				FavoriteOnly:   favorite,
 			})
 		},
 	}
 	cmd.Flags().StringVarP(&search, "search", "s", "", "filter by name, username, or URI")
 	cmd.Flags().StringVar(&folder, "folder", "", "filter by folder ID or name")
+	cmd.Flags().StringVar(&org, "org", "", "filter by organization ID or name")
+	cmd.Flags().StringVar(&collection, "collection", "", "filter by collection ID or name")
 	cmd.Flags().StringVar(&typ, "type", "", "filter by type: login, note, card, identity, ssh")
 	cmd.Flags().BoolVar(&favorite, "favorite", false, "only show favorite items")
 	return cmd
@@ -203,17 +234,20 @@ func (a *App) runListItems(cmd *cobra.Command, req *bitwardenv1.ListItemsRequest
 		out := make([]itemSummaryJSON, 0, len(resp.Items))
 		for _, it := range resp.Items {
 			out = append(out, itemSummaryJSON{
-				ID:             it.Id,
-				Name:           it.Name,
-				Type:           formatCipherType(it.Type),
-				FolderID:       it.FolderId,
-				FolderName:     it.FolderName,
-				Username:       it.Username,
-				URIs:           it.Uris,
-				Favorite:       it.Favorite,
-				HasTOTP:        it.HasTotp,
-				OrganizationID: it.OrganizationId,
-				RevisionDate:   it.RevisionDate,
+				ID:               it.Id,
+				Name:             it.Name,
+				Type:             formatCipherType(it.Type),
+				FolderID:         it.FolderId,
+				FolderName:       it.FolderName,
+				Username:         it.Username,
+				URIs:             it.Uris,
+				Favorite:         it.Favorite,
+				HasTOTP:          it.HasTotp,
+				OrganizationID:   it.OrganizationId,
+				OrganizationName: it.OrganizationName,
+				CollectionIDs:    it.CollectionIds,
+				CollectionNames:  it.CollectionNames,
+				RevisionDate:     it.RevisionDate,
 			})
 		}
 		return a.WriteOutput(out)
@@ -281,6 +315,19 @@ func (a *App) renderItemDetail(it *bitwardenv1.ItemDetail, showPassword bool) er
 	} else if it.FolderId != "" {
 		s.Row("Folder", it.FolderId)
 	}
+	if it.OrganizationName != "" {
+		s.Row("Organization", it.OrganizationName)
+	} else if it.OrganizationId != "" {
+		s.Row("Organization", it.OrganizationId)
+	}
+	if len(it.CollectionNames) > 0 {
+		s.Row("Collections", strings.Join(it.CollectionNames, ", "))
+	} else if len(it.CollectionIds) > 0 {
+		s.Row("Collections", strings.Join(it.CollectionIds, ", "))
+	}
+	if it.Reprompt != 0 {
+		s.Row("Reprompt", "master-password")
+	}
 	renderLoginSection(s, it.Login, showPassword)
 	renderCardSection(s, it.Card, showPassword)
 	renderIdentitySection(s, it.Identity, showPassword)
@@ -299,32 +346,30 @@ func (a *App) renderItemDetail(it *bitwardenv1.ItemDetail, showPassword bool) er
 			s.Row(f.Name, val)
 		}
 	}
+	if len(it.PasswordHistory) > 0 {
+		s.Row("Password history", strconv.Itoa(len(it.PasswordHistory)))
+	}
 	return s.Flush()
 }
 
 func buildItemDetailJSON(it *bitwardenv1.ItemDetail) itemDetailJSON {
 	out := itemDetailJSON{
-		ID:             it.Id,
-		Name:           it.Name,
-		Type:           formatCipherType(it.Type),
-		FolderID:       it.FolderId,
-		FolderName:     it.FolderName,
-		OrganizationID: it.OrganizationId,
-		Favorite:       it.Favorite,
-		Notes:          it.Notes,
-		RevisionDate:   it.RevisionDate,
+		ID:               it.Id,
+		Name:             it.Name,
+		Type:             formatCipherType(it.Type),
+		FolderID:         it.FolderId,
+		FolderName:       it.FolderName,
+		OrganizationID:   it.OrganizationId,
+		OrganizationName: it.OrganizationName,
+		CollectionIDs:    it.CollectionIds,
+		CollectionNames:  it.CollectionNames,
+		Favorite:         it.Favorite,
+		Reprompt:         it.Reprompt,
+		Notes:            it.Notes,
+		RevisionDate:     it.RevisionDate,
 	}
 	if it.Login != nil {
-		uris := make([]string, 0, len(it.Login.Uris))
-		for _, u := range it.Login.Uris {
-			uris = append(uris, u.Uri)
-		}
-		out.Login = &loginDetailJSON{
-			Username: it.Login.Username,
-			Password: it.Login.Password,
-			TOTP:     it.Login.Totp,
-			URIs:     uris,
-		}
+		out.Login = buildLoginDetailJSON(it.Login)
 	}
 	if it.Card != nil {
 		out.Card = &cardDetailJSON{
@@ -337,26 +382,7 @@ func buildItemDetailJSON(it *bitwardenv1.ItemDetail) itemDetailJSON {
 		}
 	}
 	if it.Identity != nil {
-		out.Identity = &identityDetailJSON{
-			Title:          it.Identity.Title,
-			FirstName:      it.Identity.FirstName,
-			MiddleName:     it.Identity.MiddleName,
-			LastName:       it.Identity.LastName,
-			Username:       it.Identity.Username,
-			Company:        it.Identity.Company,
-			Email:          it.Identity.Email,
-			Phone:          it.Identity.Phone,
-			Address1:       it.Identity.Address1,
-			Address2:       it.Identity.Address2,
-			Address3:       it.Identity.Address3,
-			City:           it.Identity.City,
-			State:          it.Identity.State,
-			PostalCode:     it.Identity.PostalCode,
-			Country:        it.Identity.Country,
-			SSN:            it.Identity.Ssn,
-			PassportNumber: it.Identity.PassportNumber,
-			LicenseNumber:  it.Identity.LicenseNumber,
-		}
+		out.Identity = buildIdentityDetailJSON(it.Identity)
 	}
 	if it.SshKey != nil {
 		out.SSHKey = &sshKeyDetailJSON{
@@ -366,9 +392,68 @@ func buildItemDetailJSON(it *bitwardenv1.ItemDetail) itemDetailJSON {
 		}
 	}
 	for _, f := range it.Fields {
-		out.Fields = append(out.Fields, customFieldJSON{Name: f.Name, Value: f.Value, Type: f.Type})
+		out.Fields = append(out.Fields, customFieldJSON{
+			Name:     f.Name,
+			Value:    f.Value,
+			Type:     f.Type,
+			LinkedID: f.LinkedId,
+		})
+	}
+	for _, h := range it.PasswordHistory {
+		out.PasswordHistory = append(out.PasswordHistory, passwordHistoryItemJSON{
+			Password:     h.Password,
+			LastUsedDate: h.LastUsedDate,
+		})
 	}
 	return out
+}
+
+func buildLoginDetailJSON(login *bitwardenv1.LoginData) *loginDetailJSON {
+	uris := make([]string, 0, len(login.Uris))
+	for _, u := range login.Uris {
+		uris = append(uris, u.Uri)
+	}
+	fido2 := make([]fido2CredentialJSON, 0, len(login.Fido2Credentials))
+	for _, c := range login.Fido2Credentials {
+		fido2 = append(fido2, fido2CredentialJSON{
+			CredentialID:    c.CredentialId,
+			RPID:            c.RpId,
+			RPName:          c.RpName,
+			UserName:        c.UserName,
+			UserDisplayName: c.UserDisplayName,
+			CreationDate:    c.CreationDate,
+		})
+	}
+	return &loginDetailJSON{
+		Username:         login.Username,
+		Password:         login.Password,
+		TOTP:             login.Totp,
+		URIs:             uris,
+		Fido2Credentials: fido2,
+	}
+}
+
+func buildIdentityDetailJSON(id *bitwardenv1.IdentityData) *identityDetailJSON {
+	return &identityDetailJSON{
+		Title:          id.Title,
+		FirstName:      id.FirstName,
+		MiddleName:     id.MiddleName,
+		LastName:       id.LastName,
+		Username:       id.Username,
+		Company:        id.Company,
+		Email:          id.Email,
+		Phone:          id.Phone,
+		Address1:       id.Address1,
+		Address2:       id.Address2,
+		Address3:       id.Address3,
+		City:           id.City,
+		State:          id.State,
+		PostalCode:     id.PostalCode,
+		Country:        id.Country,
+		SSN:            id.Ssn,
+		PassportNumber: id.PassportNumber,
+		LicenseNumber:  id.LicenseNumber,
+	}
 }
 
 func renderLoginSection(s *sheet.Sheet, login *bitwardenv1.LoginData, showPassword bool) {
@@ -388,6 +473,9 @@ func renderLoginSection(s *sheet.Sheet, login *bitwardenv1.LoginData, showPasswo
 	}
 	if login.Totp != "" {
 		s.Row("TOTP", "configured")
+	}
+	if len(login.Fido2Credentials) > 0 {
+		s.Row("Passkeys", strconv.Itoa(len(login.Fido2Credentials)))
 	}
 	for _, u := range login.Uris {
 		s.Row("URI", u.Uri)
@@ -507,7 +595,7 @@ type folderJSON struct {
 func (a *App) folderCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "folder",
-		Short: "list, create, and delete vault folders",
+		Short: "list, create, edit, and delete vault folders",
 		Args:  cobra.NoArgs,
 	}
 	listCmd := &cobra.Command{
@@ -541,7 +629,7 @@ func (a *App) folderCmd() *cobra.Command {
 			return s.Flush()
 		},
 	}
-	cmd.AddCommand(listCmd, a.folderCreateCmd(), a.folderDeleteCmd())
+	cmd.AddCommand(listCmd, a.folderCreateCmd(), a.folderEditCmd(), a.folderDeleteCmd())
 	return cmd
 }
 

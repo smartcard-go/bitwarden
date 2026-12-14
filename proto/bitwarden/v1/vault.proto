@@ -20,10 +20,19 @@ service VaultService {
   rpc ListFolders(ListFoldersRequest) returns (ListFoldersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  rpc ListOrganizations(ListOrganizationsRequest) returns (ListOrganizationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   rpc CreateItem(CreateItemRequest) returns (CreateItemResponse);
   rpc EditItem(EditItemRequest) returns (EditItemResponse);
+  rpc ShareItem(ShareItemRequest) returns (ShareItemResponse);
+  rpc UpdateItemCollections(UpdateItemCollectionsRequest) returns (UpdateItemCollectionsResponse);
   rpc DeleteItem(DeleteItemRequest) returns (DeleteItemResponse);
   rpc CreateFolder(CreateFolderRequest) returns (CreateFolderResponse);
+  rpc EditFolder(EditFolderRequest) returns (EditFolderResponse);
   rpc DeleteFolder(DeleteFolderRequest) returns (DeleteFolderResponse);
 }
 
@@ -42,6 +51,8 @@ message ListItemsRequest {
   CipherType type = 2;
   bool favorite_only = 3;
   string search = 4;
+  string organization_id = 5;
+  string collection_id = 6;
 }
 
 message ListItemsResponse {
@@ -73,6 +84,20 @@ message ListFoldersResponse {
   repeated Folder folders = 1;
 }
 
+message ListOrganizationsRequest {}
+
+message ListOrganizationsResponse {
+  repeated Organization organizations = 1;
+}
+
+message ListCollectionsRequest {
+  string organization_id = 1;
+}
+
+message ListCollectionsResponse {
+  repeated Collection collections = 1;
+}
+
 message CreateItemRequest {
   ItemDetail item = 1 [(buf.validate.field).required = true];
 }
@@ -90,6 +115,25 @@ message EditItemResponse {
   ItemDetail item = 1;
 }
 
+message ShareItemRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+  string organization_id = 2 [(buf.validate.field).string.min_len = 1];
+  repeated string collection_ids = 3 [(buf.validate.field).repeated.min_items = 1];
+}
+
+message ShareItemResponse {
+  ItemDetail item = 1;
+}
+
+message UpdateItemCollectionsRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+  repeated string collection_ids = 2 [(buf.validate.field).repeated.min_items = 1];
+}
+
+message UpdateItemCollectionsResponse {
+  ItemDetail item = 1;
+}
+
 message DeleteItemRequest {
   string query = 1 [(buf.validate.field).string.min_len = 1];
   bool permanent = 2;
@@ -102,6 +146,15 @@ message CreateFolderRequest {
 }
 
 message CreateFolderResponse {
+  Folder folder = 1;
+}
+
+message EditFolderRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+  string name = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message EditFolderResponse {
   Folder folder = 1;
 }
 

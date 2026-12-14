@@ -109,6 +109,8 @@ func (v *Vault) purgeAllLocked() {
 	v.prfRPID = ""
 	v.rawCiphers = nil
 	v.rawFolders = nil
+	v.rawOrgs = nil
+	v.rawCollections = nil
 	v.lastSync = time.Time{}
 	v.lastRevisionDate = ""
 	v.failedUnlockAttempts = 0

@@ -3,6 +3,7 @@ package vault
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,10 +55,12 @@ func (v *Vault) ListFolders() ([]*bitwardenv1.Folder, error) {
 
 // ListItemsFilter restricts items returned by ListItems.
 type ListItemsFilter struct {
-	FolderQuery  string
-	Type         bitwardenv1.CipherType
-	FavoriteOnly bool
-	Search       string
+	FolderQuery     string
+	OrgQuery        string
+	CollectionQuery string
+	Type            bitwardenv1.CipherType
+	FavoriteOnly    bool
+	Search          string
 }
 
 // ListItems decrypts summary metadata (never passwords/secrets) for matching items.
@@ -73,6 +76,8 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 	}
 	rawCiphers := append([]bwapi.CipherResponse(nil), v.rawCiphers...)
 	rawFolders := append([]bwapi.FolderResponse(nil), v.rawFolders...)
+	rawOrgs := append([]bwapi.ProfileOrganization(nil), v.rawOrgs...)
+	rawCols := append([]bwapi.CollectionResponse(nil), v.rawCollections...)
 	userSec := v.userSymKey
 	orgSecs := make(map[string]*memsec.Secret, len(v.orgKeys))
 	maps.Copy(orgSecs, v.orgKeys)
@@ -88,6 +93,8 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 
 		folderNames := decryptFolderNames(rawFolders, userSym)
 		targetFolderID := resolveFilterFolderID(filter.FolderQuery, folderNames)
+		orgNames := buildOrgNameMap(rawOrgs)
+		targetOrgID := resolveFilterOrgID(filter.OrgQuery, rawOrgs)
 
 		// Cache opened org symmetric keys for this batch call only.
 		orgSyms := make(map[string]*bwcrypto.SymKey)
@@ -97,10 +104,26 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 			}
 		}()
 
+		colNames := decryptCollectionNameMap(rawCols, orgSecs, orgSyms)
+		targetColID := resolveFilterCollectionID(filter.CollectionQuery, targetOrgID, rawCols, orgSecs, orgSyms)
+
 		search := strings.ToLower(strings.TrimSpace(filter.Search))
 		out := make([]*bitwardenv1.ItemSummary, 0, len(rawCiphers))
 		for i := range rawCiphers {
-			if summary, ok := buildFilteredSummary(&rawCiphers[i], filter, targetFolderID, search, folderNames, userSym, orgSecs, orgSyms); ok {
+			if summary, ok := buildFilteredSummary(
+				&rawCiphers[i],
+				filter,
+				targetFolderID,
+				targetOrgID,
+				targetColID,
+				search,
+				folderNames,
+				orgNames,
+				colNames,
+				userSym,
+				orgSecs,
+				orgSyms,
+			); ok {
 				out = append(out, summary)
 			}
 		}
@@ -134,20 +157,13 @@ func resolveFilterFolderID(folderQuery string, folderNames map[string]string) st
 func buildFilteredSummary(
 	c *bwapi.CipherResponse,
 	filter ListItemsFilter,
-	targetFolderID, search string,
-	folderNames map[string]string,
+	targetFolderID, targetOrgID, targetColID, search string,
+	folderNames, orgNames, colNames map[string]string,
 	userSym *bwcrypto.SymKey,
 	orgSecs map[string]*memsec.Secret,
 	orgSyms map[string]*bwcrypto.SymKey,
 ) (*bitwardenv1.ItemSummary, bool) {
-	if filter.FavoriteOnly && !c.Favorite {
-		return nil, false
-	}
-	if targetFolderID != "" && c.FolderID != targetFolderID {
-		return nil, false
-	}
-	ct := bitwardenv1.CipherType(clampInt32(c.Type))
-	if filter.Type != bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED && ct != filter.Type {
+	if !matchesSummaryPreFilter(c, filter, targetFolderID, targetOrgID, targetColID) {
 		return nil, false
 	}
 
@@ -167,18 +183,38 @@ func buildFilteredSummary(
 		return nil, false
 	}
 	return &bitwardenv1.ItemSummary{
-		Id:             c.ID,
-		Name:           name,
-		Type:           ct,
-		FolderId:       c.FolderID,
-		FolderName:     folderNames[c.FolderID],
-		Username:       username,
-		Uris:           uris,
-		Favorite:       c.Favorite,
-		HasTotp:        hasTOTP,
-		OrganizationId: c.OrganizationID,
-		RevisionDate:   c.RevisionDate,
+		Id:               c.ID,
+		Name:             name,
+		Type:             bitwardenv1.CipherType(clampInt32(c.Type)),
+		FolderId:         c.FolderID,
+		FolderName:       folderNames[c.FolderID],
+		Username:         username,
+		Uris:             uris,
+		Favorite:         c.Favorite,
+		HasTotp:          hasTOTP,
+		OrganizationId:   c.OrganizationID,
+		OrganizationName: orgNames[c.OrganizationID],
+		CollectionIds:    slices.Clone(c.CollectionIDs),
+		CollectionNames:  mapCollectionNames(c.CollectionIDs, colNames),
+		RevisionDate:     c.RevisionDate,
 	}, true
+}
+
+func matchesSummaryPreFilter(c *bwapi.CipherResponse, filter ListItemsFilter, targetFolderID, targetOrgID, targetColID string) bool {
+	if filter.FavoriteOnly && !c.Favorite {
+		return false
+	}
+	if targetFolderID != "" && c.FolderID != targetFolderID {
+		return false
+	}
+	if targetOrgID != "" && c.OrganizationID != targetOrgID {
+		return false
+	}
+	if targetColID != "" && !slices.Contains(c.CollectionIDs, targetColID) {
+		return false
+	}
+	ct := bitwardenv1.CipherType(clampInt32(c.Type))
+	return filter.Type == bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED || ct == filter.Type
 }
 
 func decryptLoginSummary(login *bwapi.LoginAPI, effKey *bwcrypto.SymKey) (username string, uris []string, hasTOTP bool) {
@@ -209,6 +245,9 @@ func (v *Vault) GetItem(query string) (*bitwardenv1.ItemDetail, error) {
 	}
 	if detail.FolderId != "" {
 		detail.FolderName = v.lookupFolderName(detail.FolderId)
+	}
+	if detail.OrganizationId != "" || len(detail.CollectionIds) > 0 {
+		detail.OrganizationName, detail.CollectionNames = v.lookupOrgAndCollectionNames(detail.OrganizationId, detail.CollectionIds)
 	}
 	return detail, nil
 }
@@ -285,8 +324,20 @@ func extractItemField(detail *bitwardenv1.ItemDetail, field string, now time.Tim
 		return nonEmptyField(detail.FolderName, field)
 	case "folder_id":
 		return nonEmptyField(detail.FolderId, field)
+	case "organization", "org":
+		if detail.OrganizationName != "" {
+			return &FieldValue{Value: detail.OrganizationName}, nil
+		}
+		return nonEmptyField(detail.OrganizationId, field)
 	case "organization_id":
 		return nonEmptyField(detail.OrganizationId, field)
+	case "collections":
+		if len(detail.CollectionNames) > 0 {
+			return &FieldValue{Value: strings.Join(detail.CollectionNames, ", ")}, nil
+		}
+		return nonEmptyField(strings.Join(detail.CollectionIds, ", "), field)
+	case "reprompt":
+		return &FieldValue{Value: strconv.Itoa(int(detail.Reprompt))}, nil
 	case "revision_date":
 		return nonEmptyField(detail.RevisionDate, field)
 	case "notes":
@@ -682,7 +733,9 @@ func decryptCipherDetail(c *bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bi
 		Type:           bitwardenv1.CipherType(clampInt32(c.Type)),
 		FolderId:       c.FolderID,
 		OrganizationId: c.OrganizationID,
+		CollectionIds:  slices.Clone(c.CollectionIDs),
 		Favorite:       c.Favorite,
+		Reprompt:       clampInt32(c.Reprompt),
 		Notes:          notes,
 		RevisionDate:   c.RevisionDate,
 	}
@@ -702,7 +755,28 @@ func decryptCipherDetail(c *bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bi
 	if detail.Fields, err = decryptCustomFieldsDetail(c.Fields, key); err != nil {
 		return nil, err
 	}
+	if detail.PasswordHistory, err = decryptPasswordHistory(c.PasswordHistory, key); err != nil {
+		return nil, err
+	}
 	return detail, nil
+}
+
+func decryptPasswordHistory(hist []bwapi.PasswordHistoryAPI, key *bwcrypto.SymKey) ([]*bitwardenv1.PasswordHistoryEntry, error) {
+	if len(hist) == 0 {
+		return nil, nil
+	}
+	out := make([]*bitwardenv1.PasswordHistoryEntry, 0, len(hist))
+	for _, h := range hist {
+		pw, err := bwcrypto.DecryptString(h.Password, key)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, &bitwardenv1.PasswordHistoryEntry{
+			Password:     pw,
+			LastUsedDate: h.LastUsedDate,
+		})
+	}
+	return out, nil
 }
 
 func decryptLoginDetail(src *bwapi.LoginAPI, key *bwcrypto.SymKey) (*bitwardenv1.LoginData, error) {
@@ -736,12 +810,47 @@ func decryptLoginDetail(src *bwapi.LoginAPI, key *bwcrypto.SymKey) (*bitwardenv1
 			Match: m,
 		})
 	}
+	fido2Creds, err := decryptFido2Summaries(src.Fido2Credentials, key)
+	if err != nil {
+		return nil, err
+	}
 	return &bitwardenv1.LoginData{
-		Username: username,
-		Password: password,
-		Totp:     totp,
-		Uris:     uris,
+		Username:         username,
+		Password:         password,
+		Totp:             totp,
+		Uris:             uris,
+		Fido2Credentials: fido2Creds,
 	}, nil
+}
+
+func decryptFido2Summaries(creds []bwapi.Fido2CredentialAPI, key *bwcrypto.SymKey) ([]*bitwardenv1.Fido2CredentialSummary, error) {
+	if len(creds) == 0 {
+		return nil, nil
+	}
+	out := make([]*bitwardenv1.Fido2CredentialSummary, 0, len(creds))
+	for i := range creds {
+		c := &creds[i]
+		s := &bitwardenv1.Fido2CredentialSummary{CreationDate: c.CreationDate}
+		pairs := []struct {
+			src string
+			dst *string
+		}{
+			{c.CredentialID, &s.CredentialId},
+			{c.RPID, &s.RpId},
+			{c.RPName, &s.RpName},
+			{c.UserName, &s.UserName},
+			{c.UserDisplayName, &s.UserDisplayName},
+		}
+		for _, p := range pairs {
+			val, err := bwcrypto.DecryptString(p.src, key)
+			if err != nil {
+				return nil, err
+			}
+			*p.dst = val
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 func decryptCardDetail(src *bwapi.CardAPI, key *bwcrypto.SymKey) (*bitwardenv1.CardData, error) {
@@ -841,10 +950,16 @@ func decryptCustomFieldsDetail(fields []bwapi.FieldAPI, key *bwcrypto.SymKey) ([
 		if err != nil {
 			return nil, err
 		}
+		var linkedID *int32
+		if f.LinkedID != nil {
+			lid := clampInt32(*f.LinkedID)
+			linkedID = &lid
+		}
 		out = append(out, &bitwardenv1.CustomField{
-			Name:  fn,
-			Value: fv,
-			Type:  clampInt32(f.Type),
+			Name:     fn,
+			Value:    fv,
+			Type:     clampInt32(f.Type),
+			LinkedId: linkedID,
 		})
 	}
 	return out, nil

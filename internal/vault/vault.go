@@ -129,6 +129,8 @@ type Vault struct {
 	// Vault cache stored encrypted in memory; decrypted on demand per RPC.
 	rawCiphers       []bwapi.CipherResponse
 	rawFolders       []bwapi.FolderResponse
+	rawOrgs          []bwapi.ProfileOrganization
+	rawCollections   []bwapi.CollectionResponse
 	lastSync         time.Time
 	lastRevisionDate string
 	syncInterval     time.Duration

@@ -35,10 +35,12 @@ func (h *vaultHandler) Sync(ctx context.Context, req *bitwardenv1.SyncRequest) (
 
 func (h *vaultHandler) ListItems(_ context.Context, req *bitwardenv1.ListItemsRequest) (*bitwardenv1.ListItemsResponse, error) {
 	items, err := h.vault.ListItems(vault.ListItemsFilter{
-		FolderQuery:  req.FolderId,
-		Type:         req.Type,
-		FavoriteOnly: req.FavoriteOnly,
-		Search:       req.Search,
+		FolderQuery:     req.FolderId,
+		OrgQuery:        req.OrganizationId,
+		CollectionQuery: req.CollectionId,
+		Type:            req.Type,
+		FavoriteOnly:    req.FavoriteOnly,
+		Search:          req.Search,
 	})
 	if err != nil {
 		return nil, mapVaultError(err)
@@ -74,6 +76,22 @@ func (h *vaultHandler) ListFolders(_ context.Context, _ *bitwardenv1.ListFolders
 	return &bitwardenv1.ListFoldersResponse{Folders: folders}, nil
 }
 
+func (h *vaultHandler) ListOrganizations(_ context.Context, _ *bitwardenv1.ListOrganizationsRequest) (*bitwardenv1.ListOrganizationsResponse, error) {
+	orgs, err := h.vault.ListOrganizations()
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.ListOrganizationsResponse{Organizations: orgs}, nil
+}
+
+func (h *vaultHandler) ListCollections(_ context.Context, req *bitwardenv1.ListCollectionsRequest) (*bitwardenv1.ListCollectionsResponse, error) {
+	cols, err := h.vault.ListCollections(req.OrganizationId)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.ListCollectionsResponse{Collections: cols}, nil
+}
+
 func (h *vaultHandler) CreateItem(ctx context.Context, req *bitwardenv1.CreateItemRequest) (*bitwardenv1.CreateItemResponse, error) {
 	item, err := h.vault.CreateItem(ctx, req.Item)
 	if err != nil {
@@ -90,6 +108,22 @@ func (h *vaultHandler) EditItem(ctx context.Context, req *bitwardenv1.EditItemRe
 	return &bitwardenv1.EditItemResponse{Item: item}, nil
 }
 
+func (h *vaultHandler) ShareItem(ctx context.Context, req *bitwardenv1.ShareItemRequest) (*bitwardenv1.ShareItemResponse, error) {
+	item, err := h.vault.ShareItem(ctx, req.Query, req.OrganizationId, req.CollectionIds)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.ShareItemResponse{Item: item}, nil
+}
+
+func (h *vaultHandler) UpdateItemCollections(ctx context.Context, req *bitwardenv1.UpdateItemCollectionsRequest) (*bitwardenv1.UpdateItemCollectionsResponse, error) {
+	item, err := h.vault.UpdateItemCollections(ctx, req.Query, req.CollectionIds)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.UpdateItemCollectionsResponse{Item: item}, nil
+}
+
 func (h *vaultHandler) DeleteItem(ctx context.Context, req *bitwardenv1.DeleteItemRequest) (*bitwardenv1.DeleteItemResponse, error) {
 	if err := h.vault.DeleteItem(ctx, req.Query, req.Permanent); err != nil {
 		return nil, mapVaultError(err)
@@ -103,6 +137,14 @@ func (h *vaultHandler) CreateFolder(ctx context.Context, req *bitwardenv1.Create
 		return nil, mapVaultError(err)
 	}
 	return &bitwardenv1.CreateFolderResponse{Folder: folder}, nil
+}
+
+func (h *vaultHandler) EditFolder(ctx context.Context, req *bitwardenv1.EditFolderRequest) (*bitwardenv1.EditFolderResponse, error) {
+	folder, err := h.vault.EditFolder(ctx, req.Query, req.Name)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.EditFolderResponse{Folder: folder}, nil
 }
 
 func (h *vaultHandler) DeleteFolder(ctx context.Context, req *bitwardenv1.DeleteFolderRequest) (*bitwardenv1.DeleteFolderResponse, error) {

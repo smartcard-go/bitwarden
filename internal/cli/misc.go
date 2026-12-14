@@ -8,8 +8,6 @@ import (
 	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
-
-	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 )
 
 func (a *App) configCmd() *cobra.Command {
@@ -110,24 +108,40 @@ func (a *App) wireCompletions(root *cobra.Command) {
 	if listCmd, _, err := root.Find([]string{"item", "list"}); err == nil && listCmd != nil {
 		_ = listCmd.RegisterFlagCompletionFunc("type", cobrax.CompleteStatic("login", "note", "card", "identity", "ssh"))
 		_ = listCmd.RegisterFlagCompletionFunc("folder", a.completeFolders())
+		_ = listCmd.RegisterFlagCompletionFunc("org", a.completeOrganizations())
+		_ = listCmd.RegisterFlagCompletionFunc("collection", a.completeCollections())
 	}
 	if getCmd, _, err := root.Find([]string{"item", "get"}); err == nil && getCmd != nil {
-		getCmd.ValidArgsFunction = a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, false)
+		getCmd.ValidArgsFunction = a.completeItems()
 		_ = getCmd.RegisterFlagCompletionFunc("field", a.completeFieldFlag())
 	}
 	if createCmd, _, err := root.Find([]string{"item", "create"}); err == nil && createCmd != nil {
 		_ = createCmd.RegisterFlagCompletionFunc("type", cobrax.CompleteStatic("login", "note", "card", "identity", "ssh"))
 		_ = createCmd.RegisterFlagCompletionFunc("folder", a.completeFolders())
+		_ = createCmd.RegisterFlagCompletionFunc("org", a.completeOrganizations())
+		_ = createCmd.RegisterFlagCompletionFunc("collection", a.completeCollections())
 	}
 	if editCmd, _, err := root.Find([]string{"item", "edit"}); err == nil && editCmd != nil {
-		editCmd.ValidArgsFunction = a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, false)
+		editCmd.ValidArgsFunction = a.completeItems()
 		_ = editCmd.RegisterFlagCompletionFunc("folder", a.completeFolders())
+		_ = editCmd.RegisterFlagCompletionFunc("collection", a.completeCollections())
+	}
+	if shareCmd, _, err := root.Find([]string{"item", "share"}); err == nil && shareCmd != nil {
+		shareCmd.ValidArgsFunction = a.completeItems()
+		_ = shareCmd.RegisterFlagCompletionFunc("org", a.completeOrganizations())
+		_ = shareCmd.RegisterFlagCompletionFunc("collection", a.completeCollections())
 	}
 	if delCmd, _, err := root.Find([]string{"item", "delete"}); err == nil && delCmd != nil {
-		delCmd.ValidArgsFunction = a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, false)
+		delCmd.ValidArgsFunction = a.completeItems()
+	}
+	if fldEditCmd, _, err := root.Find([]string{"folder", "edit"}); err == nil && fldEditCmd != nil {
+		fldEditCmd.ValidArgsFunction = a.completeFolders()
 	}
 	if fldDelCmd, _, err := root.Find([]string{"folder", "delete"}); err == nil && fldDelCmd != nil {
 		fldDelCmd.ValidArgsFunction = a.completeFolders()
+	}
+	if colListCmd, _, err := root.Find([]string{"collection", "list"}); err == nil && colListCmd != nil {
+		_ = colListCmd.RegisterFlagCompletionFunc("org", a.completeOrganizations())
 	}
 }
 
@@ -200,9 +214,11 @@ func attachExamples(root *cobra.Command) {
 			"bitwarden-client item get \"GitHub\" -f password --copy\n" +
 			"bitwarden-client item create \"Prod DB\" --username pgadmin --password -\n" +
 			"bitwarden-client item edit \"Prod DB\" --field env=staging\n" +
+			"bitwarden-client item share \"Prod DB\" --org Engineering --collection Prod\n" +
 			"bitwarden-client item delete \"Prod DB\"",
 		"item list": "bitwarden-client item list\n" +
 			"bitwarden-client item list --type login -o yaml\n" +
+			"bitwarden-client item list --org Engineering --collection Prod\n" +
 			"bitwarden-client item list --search github --type ssh\n" +
 			"bitwarden-client item list --folder Production --favorite -o json",
 		"item get": "# Display full item details (masked secrets unless --show-password) or structured output\n" +
@@ -217,6 +233,8 @@ func attachExamples(root *cobra.Command) {
 			"bitwarden-client item get \"GitHub\" --auto-unlock -f password",
 		"item create": "# Pipe a newly generated password on stdin so it never enters shell history\n" +
 			"bitwarden-client generate password | bitwarden-client item create \"Prod DB\" --folder Production --username pgadmin --password -\n" +
+			"# Create an organization item assigned to one or more collections\n" +
+			"bitwarden-client item create \"Shared AWS\" --org Engineering --collection Infra --username deploy --password -\n" +
 			"# Store a secure note or SSH key pair\n" +
 			"bitwarden-client item create \"Runbook\" --type note --notes \"Rotate quarterly\"\n" +
 			"bitwarden-client item create \"Deploy Key\" --type ssh --private-key-file ~/.ssh/id_ed25519\n" +
@@ -224,21 +242,36 @@ func attachExamples(root *cobra.Command) {
 			"bitwarden-client item create \"Stripe API\" --username svc --hidden-field secret_key=-",
 		"item edit": "bitwarden-client item edit \"Prod DB\" --notes rotated\n" +
 			"bitwarden-client item edit \"Prod DB\" --folder Staging --favorite=true\n" +
+			"bitwarden-client item edit \"Shared AWS\" --collection Infra --collection Ops\n" +
 			"bitwarden-client item edit \"Prod DB\" --field env=staging --remove-field legacy_key\n" +
 			"bitwarden-client generate password | bitwarden-client item edit \"Prod DB\" --password -",
+		"item share": "# Move a personal item into an organization and collections (irreversible)\n" +
+			"bitwarden-client item share \"Prod DB\" --org Engineering --collection Prod\n" +
+			"bitwarden-client item share \"Prod DB\" --org Engineering --collection Prod --collection Oncall -y",
 		"item delete": "# Move item to Bitwarden trash (recoverable)\n" +
 			"bitwarden-client item delete \"Prod DB\"\n" +
 			"# Permanently delete without confirmation prompt\n" +
 			"bitwarden-client item delete \"Prod DB\" --permanent -y",
 		"folder": "bitwarden-client folder list\n" +
 			"bitwarden-client folder create Production\n" +
-			"bitwarden-client folder delete Production -y",
+			"bitwarden-client folder edit Production --name Prod\n" +
+			"bitwarden-client folder delete Prod -y",
 		"folder list": "bitwarden-client folder list\n" +
 			"bitwarden-client folder list -o json",
 		"folder create": "bitwarden-client folder create Production\n" +
 			"bitwarden-client folder create Production -o json",
+		"folder edit": "bitwarden-client folder edit Production --name \"Prod Servers\"\n" +
+			"bitwarden-client folder edit Production --name \"Prod Servers\" -o json",
 		"folder delete": "bitwarden-client folder delete Production\n" +
 			"bitwarden-client folder delete Production -y",
+		"org": "bitwarden-client org list\n" +
+			"bitwarden-client org list -o json",
+		"org list": "bitwarden-client org list\n" +
+			"bitwarden-client org list -o yaml",
+		"collection": "bitwarden-client collection list\n" +
+			"bitwarden-client collection list --org Engineering",
+		"collection list": "bitwarden-client collection list\n" +
+			"bitwarden-client collection list --org Engineering -o json",
 		"fido": "bitwarden-client fido list\n" +
 			"bitwarden-client fido list --fido-transport hid -o json",
 		"fido list": "bitwarden-client fido list\n" +

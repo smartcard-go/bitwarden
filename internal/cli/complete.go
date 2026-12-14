@@ -20,29 +20,26 @@ func (a *App) ensureCompletionConfig(cmd *cobra.Command) bool {
 	return true
 }
 
-func (a *App) completeItems(filterType bitwardenv1.CipherType, requireTOTP bool) cobrax.CompletionFunc {
+func (a *App) completeItems() cobrax.CompletionFunc {
 	return cobrax.CompleteDynamic(cobrax.DefaultCompletionTimeout, func(ctx context.Context, cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		if len(args) > 0 || !a.ensureCompletionConfig(cmd) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		_, vc := a.clients()
-		resp, err := vc.ListItems(ctx, &bitwardenv1.ListItemsRequest{Type: filterType})
+		resp, err := vc.ListItems(ctx, &bitwardenv1.ListItemsRequest{})
 		if err != nil {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 
-		filtered, nameCounts := filterCompletionItems(resp.Items, requireTOTP)
+		filtered, nameCounts := filterCompletionItems(resp.Items)
 		matches := matchCompletionItems(filtered, toComplete)
 		return formatItemCompletionCandidates(matches, nameCounts), cobra.ShellCompDirectiveNoFileComp
 	})
 }
 
-func filterCompletionItems(items []*bitwardenv1.ItemSummary, requireTOTP bool) (filtered []*bitwardenv1.ItemSummary, nameCounts map[string]int) {
+func filterCompletionItems(items []*bitwardenv1.ItemSummary) (filtered []*bitwardenv1.ItemSummary, nameCounts map[string]int) {
 	nameCounts = make(map[string]int, len(items))
 	for _, it := range items {
-		if requireTOTP && !it.HasTotp {
-			continue
-		}
 		filtered = append(filtered, it)
 		if name := strings.TrimSpace(it.Name); name != "" {
 			nameCounts[strings.ToLower(name)]++
@@ -115,6 +112,53 @@ func (a *App) completeFolders() cobrax.CompletionFunc {
 		for _, f := range resp.Folders {
 			if needle == "" || strings.HasPrefix(strings.ToLower(f.Name), needle) || strings.HasPrefix(strings.ToLower(f.Id), needle) {
 				out = append(out, fmt.Sprintf("%s\t%s", f.Name, f.Id))
+			}
+		}
+		return out, cobra.ShellCompDirectiveNoFileComp
+	})
+}
+
+func (a *App) completeOrganizations() cobrax.CompletionFunc {
+	return cobrax.CompleteDynamic(cobrax.DefaultCompletionTimeout, func(ctx context.Context, cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if !a.ensureCompletionConfig(cmd) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		_, vc := a.clients()
+		resp, err := vc.ListOrganizations(ctx, &bitwardenv1.ListOrganizationsRequest{})
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		needle := strings.ToLower(strings.TrimSpace(toComplete))
+		var out []string
+		for _, o := range resp.Organizations {
+			if needle == "" || strings.HasPrefix(strings.ToLower(o.Name), needle) || strings.HasPrefix(strings.ToLower(o.Id), needle) {
+				out = append(out, fmt.Sprintf("%s\t%s", o.Name, o.Id))
+			}
+		}
+		return out, cobra.ShellCompDirectiveNoFileComp
+	})
+}
+
+func (a *App) completeCollections() cobrax.CompletionFunc {
+	return cobrax.CompleteDynamic(cobrax.DefaultCompletionTimeout, func(ctx context.Context, cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if !a.ensureCompletionConfig(cmd) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		orgFilter, _ := cmd.Flags().GetString("org")
+		_, vc := a.clients()
+		resp, err := vc.ListCollections(ctx, &bitwardenv1.ListCollectionsRequest{OrganizationId: orgFilter})
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		needle := strings.ToLower(strings.TrimSpace(toComplete))
+		var out []string
+		for _, c := range resp.Collections {
+			if needle == "" || strings.HasPrefix(strings.ToLower(c.Name), needle) || strings.HasPrefix(strings.ToLower(c.Id), needle) {
+				desc := c.Id
+				if c.OrganizationName != "" {
+					desc = c.OrganizationName + " (" + c.Id + ")"
+				}
+				out = append(out, fmt.Sprintf("%s\t%s", c.Name, desc))
 			}
 		}
 		return out, cobra.ShellCompDirectiveNoFileComp
@@ -298,8 +342,17 @@ func addCommonFieldCandidates(it *bitwardenv1.ItemDetail, add func(string, strin
 	if it.FolderId != "" {
 		add("folder_id", "Folder UUID")
 	}
+	if it.OrganizationName != "" {
+		add("organization", "Organization name")
+	}
 	if it.OrganizationId != "" {
 		add("organization_id", "Organization UUID")
+	}
+	if len(it.CollectionNames) > 0 || len(it.CollectionIds) > 0 {
+		add("collections", "Assigned collection names")
+	}
+	if it.Reprompt != 0 {
+		add("reprompt", "Master password reprompt flag")
 	}
 	if it.RevisionDate != "" {
 		add("revision_date", "Revision timestamp")

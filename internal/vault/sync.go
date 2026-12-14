@@ -73,6 +73,7 @@ func (v *Vault) sync(ctx context.Context, force, resetIdle bool) (bool, error) {
 	}
 	v.rawCiphers = activeCiphers
 	v.rawFolders = syncResp.Folders
+	v.rawCollections = append([]bwapi.CollectionResponse(nil), syncResp.Collections...)
 	v.lastSync = v.now()
 	if latestRev != "" {
 		v.lastRevisionDate = latestRev
@@ -130,13 +131,33 @@ func (v *Vault) applySyncProfileLocked(profile *bwapi.ProfileResponse) {
 		v.encRSAPrivKey = wp
 		v.rsaPrivKey = unwrapRSAPrivateKey(v.userSymKey, wp)
 	}
-	orgs := profile.Organizations
-	if len(profile.OrganizationsNew) > 0 {
-		orgs = append(orgs, profile.OrganizationsNew...)
-	}
+	orgs := dedupeProfileOrganizations(profile.Organizations, profile.OrganizationsNew)
+	v.rawOrgs = orgs
 	if v.rsaPrivKey != nil && len(orgs) > 0 {
 		v.unwrapSyncOrgKeysLocked(orgs)
 	}
+}
+
+func dedupeProfileOrganizations(primary, secondary []bwapi.ProfileOrganization) []bwapi.ProfileOrganization {
+	if len(primary) == 0 && len(secondary) == 0 {
+		return nil
+	}
+	idxByID := make(map[string]int, len(primary)+len(secondary))
+	out := make([]bwapi.ProfileOrganization, 0, len(primary)+len(secondary))
+	for _, list := range [][]bwapi.ProfileOrganization{primary, secondary} {
+		for _, o := range list {
+			if o.ID == "" {
+				continue
+			}
+			if pos, exists := idxByID[o.ID]; exists {
+				out[pos] = o
+			} else {
+				idxByID[o.ID] = len(out)
+				out = append(out, o)
+			}
+		}
+	}
+	return out
 }
 
 func unwrapRSAPrivateKey(userSymKey *memsec.Secret, wrapped string) *memsec.Secret {

@@ -65,20 +65,6 @@ message AuthStatus {
   PeerInfo caller = 10;
 }
 
-message ItemSummary {
-  string id = 1;
-  string name = 2;
-  CipherType type = 3;
-  string folder_id = 4;
-  string username = 5;
-  repeated string uris = 6;
-  bool favorite = 7;
-  bool has_totp = 8;
-  string organization_id = 9;
-  string revision_date = 10;
-  string folder_name = 11;
-}
-
 message LoginUri {
   string uri = 1;
   int32 match = 2;
@@ -89,6 +75,16 @@ message LoginData {
   string password = 2;
   string totp = 3;
   repeated LoginUri uris = 4;
+  repeated Fido2CredentialSummary fido2_credentials = 5;
+}
+
+message Fido2CredentialSummary {
+  string credential_id = 1;
+  string rp_id = 2;
+  string rp_name = 3;
+  string user_name = 4;
+  string user_display_name = 5;
+  string creation_date = 6;
 }
 
 message CardData {
@@ -131,6 +127,29 @@ message CustomField {
   string name = 1;
   string value = 2;
   int32 type = 3;
+  optional int32 linked_id = 4;
+}
+
+message PasswordHistoryEntry {
+  string password = 1;
+  string last_used_date = 2;
+}
+
+message ItemSummary {
+  string id = 1;
+  string name = 2;
+  CipherType type = 3;
+  string folder_id = 4;
+  string username = 5;
+  repeated string uris = 6;
+  bool favorite = 7;
+  bool has_totp = 8;
+  string organization_id = 9;
+  string revision_date = 10;
+  string folder_name = 11;
+  string organization_name = 12;
+  repeated string collection_ids = 13;
+  repeated string collection_names = 14;
 }
 
 message ItemDetail {
@@ -148,9 +167,31 @@ message ItemDetail {
   string revision_date = 12;
   SshKeyData ssh_key = 13;
   string folder_name = 14;
+  string organization_name = 15;
+  repeated string collection_ids = 16;
+  repeated string collection_names = 17;
+  int32 reprompt = 18;
+  repeated PasswordHistoryEntry password_history = 19;
 }
 
 message Folder {
   string id = 1;
   string name = 2;
+}
+
+message Organization {
+  string id = 1;
+  string name = 2;
+  bool enabled = 3;
+  int32 status = 4;
+}
+
+message Collection {
+  string id = 1;
+  string organization_id = 2;
+  string organization_name = 3;
+  string name = 4;
+  bool read_only = 5;
+  bool hide_passwords = 6;
+  bool manage = 7;
 }

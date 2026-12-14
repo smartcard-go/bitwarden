@@ -170,6 +170,8 @@ func (a *App) rootCmd() *cobra.Command {
 		a.doctorCmd(),
 		a.itemCmd(),
 		a.folderCmd(),
+		a.orgCmd(),
+		a.collectionCmd(),
 		a.fidoCmd(),
 		a.configCmd(),
 		a.versionCmd(),

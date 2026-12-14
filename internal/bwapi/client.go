@@ -414,12 +414,23 @@ func (c *Client) RevisionDate(ctx context.Context, accessToken string) (string, 
 	return strconv.FormatInt(n, 10), nil
 }
 
-// CreateCipher creates a new encrypted cipher in Bitwarden.
+// CreateCipher creates a new personal encrypted cipher in Bitwarden.
 func (c *Client) CreateCipher(ctx context.Context, accessToken string, req *CipherRequest) (*CipherResponse, error) {
 	return c.DoJSON[CipherRequest, CipherResponse](
 		ctx,
 		http.MethodPost,
 		c.endpoints.API+"/ciphers",
+		req,
+		WithBearerToken(accessToken),
+	)
+}
+
+// CreateOrgCipher creates a new organization cipher assigned to collections.
+func (c *Client) CreateOrgCipher(ctx context.Context, accessToken string, req *CipherCreateOrgRequest) (*CipherResponse, error) {
+	return c.DoJSON[CipherCreateOrgRequest, CipherResponse](
+		ctx,
+		http.MethodPost,
+		c.endpoints.API+"/ciphers/create",
 		req,
 		WithBearerToken(accessToken),
 	)
@@ -431,6 +442,29 @@ func (c *Client) UpdateCipher(ctx context.Context, accessToken, id string, req *
 		ctx,
 		http.MethodPut,
 		c.endpoints.API+"/ciphers/"+url.PathEscape(id),
+		req,
+		WithBearerToken(accessToken),
+	)
+}
+
+// ShareCipher moves an existing personal cipher into an organization and collections.
+func (c *Client) ShareCipher(ctx context.Context, accessToken, id string, req *CipherShareRequest) (*CipherResponse, error) {
+	return c.DoJSON[CipherShareRequest, CipherResponse](
+		ctx,
+		http.MethodPut,
+		c.endpoints.API+"/ciphers/"+url.PathEscape(id)+"/share",
+		req,
+		WithBearerToken(accessToken),
+	)
+}
+
+// UpdateCipherCollections updates the collection assignments for an organization cipher.
+func (c *Client) UpdateCipherCollections(ctx context.Context, accessToken, id string, collectionIDs []string) (*CipherResponse, error) {
+	req := &CipherCollectionsRequest{CollectionIDs: collectionIDs}
+	return c.DoJSON[CipherCollectionsRequest, CipherResponse](
+		ctx,
+		http.MethodPut,
+		c.endpoints.API+"/ciphers/"+url.PathEscape(id)+"/collections",
 		req,
 		WithBearerToken(accessToken),
 	)
@@ -466,6 +500,17 @@ func (c *Client) CreateFolder(ctx context.Context, accessToken string, req *Fold
 		ctx,
 		http.MethodPost,
 		c.endpoints.API+"/folders",
+		req,
+		WithBearerToken(accessToken),
+	)
+}
+
+// UpdateFolder renames an existing encrypted folder in Bitwarden.
+func (c *Client) UpdateFolder(ctx context.Context, accessToken, id string, req *FolderRequest) (*FolderResponse, error) {
+	return c.DoJSON[FolderRequest, FolderResponse](
+		ctx,
+		http.MethodPut,
+		c.endpoints.API+"/folders/"+url.PathEscape(id),
 		req,
 		WithBearerToken(accessToken),
 	)

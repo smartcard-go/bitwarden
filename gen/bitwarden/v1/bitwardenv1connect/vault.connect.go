@@ -34,14 +34,27 @@ const (
 	VaultServiceGetItemFieldProcedure = "/bitwarden.v1.VaultService/GetItemField"
 	// VaultServiceListFoldersProcedure is the procedure name of the VaultService's ListFolders RPC.
 	VaultServiceListFoldersProcedure = "/bitwarden.v1.VaultService/ListFolders"
+	// VaultServiceListOrganizationsProcedure is the procedure name of the VaultService's
+	// ListOrganizations RPC.
+	VaultServiceListOrganizationsProcedure = "/bitwarden.v1.VaultService/ListOrganizations"
+	// VaultServiceListCollectionsProcedure is the procedure name of the VaultService's ListCollections
+	// RPC.
+	VaultServiceListCollectionsProcedure = "/bitwarden.v1.VaultService/ListCollections"
 	// VaultServiceCreateItemProcedure is the procedure name of the VaultService's CreateItem RPC.
 	VaultServiceCreateItemProcedure = "/bitwarden.v1.VaultService/CreateItem"
 	// VaultServiceEditItemProcedure is the procedure name of the VaultService's EditItem RPC.
 	VaultServiceEditItemProcedure = "/bitwarden.v1.VaultService/EditItem"
+	// VaultServiceShareItemProcedure is the procedure name of the VaultService's ShareItem RPC.
+	VaultServiceShareItemProcedure = "/bitwarden.v1.VaultService/ShareItem"
+	// VaultServiceUpdateItemCollectionsProcedure is the procedure name of the VaultService's
+	// UpdateItemCollections RPC.
+	VaultServiceUpdateItemCollectionsProcedure = "/bitwarden.v1.VaultService/UpdateItemCollections"
 	// VaultServiceDeleteItemProcedure is the procedure name of the VaultService's DeleteItem RPC.
 	VaultServiceDeleteItemProcedure = "/bitwarden.v1.VaultService/DeleteItem"
 	// VaultServiceCreateFolderProcedure is the procedure name of the VaultService's CreateFolder RPC.
 	VaultServiceCreateFolderProcedure = "/bitwarden.v1.VaultService/CreateFolder"
+	// VaultServiceEditFolderProcedure is the procedure name of the VaultService's EditFolder RPC.
+	VaultServiceEditFolderProcedure = "/bitwarden.v1.VaultService/EditFolder"
 	// VaultServiceDeleteFolderProcedure is the procedure name of the VaultService's DeleteFolder RPC.
 	VaultServiceDeleteFolderProcedure = "/bitwarden.v1.VaultService/DeleteFolder"
 )
@@ -86,6 +99,22 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	vaultServiceListOrganizationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("ListOrganizations"),
+			Procedure:        VaultServiceListOrganizationsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	vaultServiceListCollectionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("ListCollections"),
+			Procedure:        VaultServiceListCollectionsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 	vaultServiceCreateItemSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -100,6 +129,20 @@ var (
 			Procedure:  VaultServiceEditItemProcedure,
 		}
 	})
+	vaultServiceShareItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("ShareItem"),
+			Procedure:  VaultServiceShareItemProcedure,
+		}
+	})
+	vaultServiceUpdateItemCollectionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("UpdateItemCollections"),
+			Procedure:  VaultServiceUpdateItemCollectionsProcedure,
+		}
+	})
 	vaultServiceDeleteItemSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -112,6 +155,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("CreateFolder"),
 			Procedure:  VaultServiceCreateFolderProcedure,
+		}
+	})
+	vaultServiceEditFolderSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("EditFolder"),
+			Procedure:  VaultServiceEditFolderProcedure,
 		}
 	})
 	vaultServiceDeleteFolderSpec = sync.OnceValue(func() connect.Spec {
@@ -130,10 +180,15 @@ type VaultServiceClient interface {
 	GetItem(context.Context, *v1.GetItemRequest) (*v1.GetItemResponse, error)
 	GetItemField(context.Context, *v1.GetItemFieldRequest) (*v1.GetItemFieldResponse, error)
 	ListFolders(context.Context, *v1.ListFoldersRequest) (*v1.ListFoldersResponse, error)
+	ListOrganizations(context.Context, *v1.ListOrganizationsRequest) (*v1.ListOrganizationsResponse, error)
+	ListCollections(context.Context, *v1.ListCollectionsRequest) (*v1.ListCollectionsResponse, error)
 	CreateItem(context.Context, *v1.CreateItemRequest) (*v1.CreateItemResponse, error)
 	EditItem(context.Context, *v1.EditItemRequest) (*v1.EditItemResponse, error)
+	ShareItem(context.Context, *v1.ShareItemRequest) (*v1.ShareItemResponse, error)
+	UpdateItemCollections(context.Context, *v1.UpdateItemCollectionsRequest) (*v1.UpdateItemCollectionsResponse, error)
 	DeleteItem(context.Context, *v1.DeleteItemRequest) (*v1.DeleteItemResponse, error)
 	CreateFolder(context.Context, *v1.CreateFolderRequest) (*v1.CreateFolderResponse, error)
+	EditFolder(context.Context, *v1.EditFolderRequest) (*v1.EditFolderResponse, error)
 	DeleteFolder(context.Context, *v1.DeleteFolderRequest) (*v1.DeleteFolderResponse, error)
 }
 
@@ -150,10 +205,15 @@ type VaultServiceHandler interface {
 	GetItem(context.Context, *v1.GetItemRequest) (*v1.GetItemResponse, error)
 	GetItemField(context.Context, *v1.GetItemFieldRequest) (*v1.GetItemFieldResponse, error)
 	ListFolders(context.Context, *v1.ListFoldersRequest) (*v1.ListFoldersResponse, error)
+	ListOrganizations(context.Context, *v1.ListOrganizationsRequest) (*v1.ListOrganizationsResponse, error)
+	ListCollections(context.Context, *v1.ListCollectionsRequest) (*v1.ListCollectionsResponse, error)
 	CreateItem(context.Context, *v1.CreateItemRequest) (*v1.CreateItemResponse, error)
 	EditItem(context.Context, *v1.EditItemRequest) (*v1.EditItemResponse, error)
+	ShareItem(context.Context, *v1.ShareItemRequest) (*v1.ShareItemResponse, error)
+	UpdateItemCollections(context.Context, *v1.UpdateItemCollectionsRequest) (*v1.UpdateItemCollectionsResponse, error)
 	DeleteItem(context.Context, *v1.DeleteItemRequest) (*v1.DeleteItemResponse, error)
 	CreateFolder(context.Context, *v1.CreateFolderRequest) (*v1.CreateFolderResponse, error)
+	EditFolder(context.Context, *v1.EditFolderRequest) (*v1.EditFolderResponse, error)
 	DeleteFolder(context.Context, *v1.DeleteFolderRequest) (*v1.DeleteFolderResponse, error)
 }
 
@@ -167,10 +227,15 @@ func RegisterVaultServiceHandler(server *connect.Server, svc VaultServiceHandler
 		connect.Method{Spec: vaultServiceGetItemSpec(), Handler: adapter.getItem},
 		connect.Method{Spec: vaultServiceGetItemFieldSpec(), Handler: adapter.getItemField},
 		connect.Method{Spec: vaultServiceListFoldersSpec(), Handler: adapter.listFolders},
+		connect.Method{Spec: vaultServiceListOrganizationsSpec(), Handler: adapter.listOrganizations},
+		connect.Method{Spec: vaultServiceListCollectionsSpec(), Handler: adapter.listCollections},
 		connect.Method{Spec: vaultServiceCreateItemSpec(), Handler: adapter.createItem},
 		connect.Method{Spec: vaultServiceEditItemSpec(), Handler: adapter.editItem},
+		connect.Method{Spec: vaultServiceShareItemSpec(), Handler: adapter.shareItem},
+		connect.Method{Spec: vaultServiceUpdateItemCollectionsSpec(), Handler: adapter.updateItemCollections},
 		connect.Method{Spec: vaultServiceDeleteItemSpec(), Handler: adapter.deleteItem},
 		connect.Method{Spec: vaultServiceCreateFolderSpec(), Handler: adapter.createFolder},
+		connect.Method{Spec: vaultServiceEditFolderSpec(), Handler: adapter.editFolder},
 		connect.Method{Spec: vaultServiceDeleteFolderSpec(), Handler: adapter.deleteFolder},
 	)
 }
@@ -198,6 +263,14 @@ func (UnimplementedVaultServiceHandler) ListFolders(context.Context, *v1.ListFol
 	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.ListFolders is not implemented")
 }
 
+func (UnimplementedVaultServiceHandler) ListOrganizations(context.Context, *v1.ListOrganizationsRequest) (*v1.ListOrganizationsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.ListOrganizations is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) ListCollections(context.Context, *v1.ListCollectionsRequest) (*v1.ListCollectionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.ListCollections is not implemented")
+}
+
 func (UnimplementedVaultServiceHandler) CreateItem(context.Context, *v1.CreateItemRequest) (*v1.CreateItemResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.CreateItem is not implemented")
 }
@@ -206,12 +279,24 @@ func (UnimplementedVaultServiceHandler) EditItem(context.Context, *v1.EditItemRe
 	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.EditItem is not implemented")
 }
 
+func (UnimplementedVaultServiceHandler) ShareItem(context.Context, *v1.ShareItemRequest) (*v1.ShareItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.ShareItem is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) UpdateItemCollections(context.Context, *v1.UpdateItemCollectionsRequest) (*v1.UpdateItemCollectionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.UpdateItemCollections is not implemented")
+}
+
 func (UnimplementedVaultServiceHandler) DeleteItem(context.Context, *v1.DeleteItemRequest) (*v1.DeleteItemResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.DeleteItem is not implemented")
 }
 
 func (UnimplementedVaultServiceHandler) CreateFolder(context.Context, *v1.CreateFolderRequest) (*v1.CreateFolderResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.CreateFolder is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) EditFolder(context.Context, *v1.EditFolderRequest) (*v1.EditFolderResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.EditFolder is not implemented")
 }
 
 func (UnimplementedVaultServiceHandler) DeleteFolder(context.Context, *v1.DeleteFolderRequest) (*v1.DeleteFolderResponse, error) {
@@ -262,6 +347,22 @@ func (c *vaultServiceClient) ListFolders(ctx context.Context, req *v1.ListFolder
 	return &res, nil
 }
 
+func (c *vaultServiceClient) ListOrganizations(ctx context.Context, req *v1.ListOrganizationsRequest) (*v1.ListOrganizationsResponse, error) {
+	var res v1.ListOrganizationsResponse
+	if err := c.client.CallUnary(ctx, vaultServiceListOrganizationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) ListCollections(ctx context.Context, req *v1.ListCollectionsRequest) (*v1.ListCollectionsResponse, error) {
+	var res v1.ListCollectionsResponse
+	if err := c.client.CallUnary(ctx, vaultServiceListCollectionsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *vaultServiceClient) CreateItem(ctx context.Context, req *v1.CreateItemRequest) (*v1.CreateItemResponse, error) {
 	var res v1.CreateItemResponse
 	if err := c.client.CallUnary(ctx, vaultServiceCreateItemSpec(), req, &res); err != nil {
@@ -278,6 +379,22 @@ func (c *vaultServiceClient) EditItem(ctx context.Context, req *v1.EditItemReque
 	return &res, nil
 }
 
+func (c *vaultServiceClient) ShareItem(ctx context.Context, req *v1.ShareItemRequest) (*v1.ShareItemResponse, error) {
+	var res v1.ShareItemResponse
+	if err := c.client.CallUnary(ctx, vaultServiceShareItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) UpdateItemCollections(ctx context.Context, req *v1.UpdateItemCollectionsRequest) (*v1.UpdateItemCollectionsResponse, error) {
+	var res v1.UpdateItemCollectionsResponse
+	if err := c.client.CallUnary(ctx, vaultServiceUpdateItemCollectionsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *vaultServiceClient) DeleteItem(ctx context.Context, req *v1.DeleteItemRequest) (*v1.DeleteItemResponse, error) {
 	var res v1.DeleteItemResponse
 	if err := c.client.CallUnary(ctx, vaultServiceDeleteItemSpec(), req, &res); err != nil {
@@ -289,6 +406,14 @@ func (c *vaultServiceClient) DeleteItem(ctx context.Context, req *v1.DeleteItemR
 func (c *vaultServiceClient) CreateFolder(ctx context.Context, req *v1.CreateFolderRequest) (*v1.CreateFolderResponse, error) {
 	var res v1.CreateFolderResponse
 	if err := c.client.CallUnary(ctx, vaultServiceCreateFolderSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) EditFolder(ctx context.Context, req *v1.EditFolderRequest) (*v1.EditFolderResponse, error) {
+	var res v1.EditFolderResponse
+	if err := c.client.CallUnary(ctx, vaultServiceEditFolderSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -364,6 +489,30 @@ func (h vaultServiceHandler) listFolders(ctx context.Context, _ connect.Spec, st
 	return stream.Send(res)
 }
 
+func (h vaultServiceHandler) listOrganizations(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListOrganizationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListOrganizations(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) listCollections(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListCollectionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListCollections(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h vaultServiceHandler) createItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.CreateItemRequest
 	if err := stream.Receive(&req); err != nil {
@@ -388,6 +537,30 @@ func (h vaultServiceHandler) editItem(ctx context.Context, _ connect.Spec, strea
 	return stream.Send(res)
 }
 
+func (h vaultServiceHandler) shareItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ShareItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ShareItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) updateItemCollections(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateItemCollectionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateItemCollections(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h vaultServiceHandler) deleteItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.DeleteItemRequest
 	if err := stream.Receive(&req); err != nil {
@@ -406,6 +579,18 @@ func (h vaultServiceHandler) createFolder(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.CreateFolder(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) editFolder(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EditFolderRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EditFolder(ctx, &req)
 	if err != nil {
 		return err
 	}

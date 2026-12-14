@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/smartcard-go/daemonkit/memsec"
+	"google.golang.org/protobuf/proto"
 
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
@@ -92,8 +94,12 @@ func (v *Vault) CreateItem(ctx context.Context, item *bitwardenv1.ItemDetail) (*
 		return nil, folderErr
 	}
 
-	req, err := v.WithSymKey(item.OrganizationId, func(baseKey *bwcrypto.SymKey) (*bwapi.CipherRequest, error) {
-		return encryptCipherRequest(item, folderID, "", baseKey)
+	if strings.TrimSpace(item.OrganizationId) != "" {
+		return v.createOrgItem(ctx, item, folderID)
+	}
+
+	req, err := v.WithSymKey("", func(baseKey *bwcrypto.SymKey) (*bwapi.CipherRequest, error) {
+		return encryptCipherRequest(item, folderID, "", baseKey, nil, nil)
 	})
 	if err != nil {
 		return nil, err
@@ -107,6 +113,55 @@ func (v *Vault) CreateItem(ctx context.Context, item *bitwardenv1.ItemDetail) (*
 	}
 	if created == nil || created.ID == "" {
 		return nil, errors.New("vault: create cipher returned empty response")
+	}
+
+	v.mu.Lock()
+	if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
+		v.mu.Unlock()
+		return nil, ErrLocked
+	}
+	v.rawCiphers = append(v.rawCiphers, *created)
+	v.resetIdleTimerLocked()
+	v.mu.Unlock()
+	memsec.PurgeSecretHeap()
+
+	return v.GetItem(created.ID)
+}
+
+func (v *Vault) createOrgItem(ctx context.Context, item *bitwardenv1.ItemDetail, folderID string) (*bitwardenv1.ItemDetail, error) {
+	orgID, err := v.resolveOrganizationID(item.OrganizationId)
+	if err != nil {
+		return nil, err
+	}
+	colIDs, err := v.resolveCollectionIDs(orgID, item.CollectionIds)
+	if err != nil {
+		return nil, err
+	}
+
+	itemCopy := proto.CloneOf(item)
+	itemCopy.OrganizationId = orgID
+
+	req, err := v.WithSymKey(orgID, func(baseKey *bwcrypto.SymKey) (*bwapi.CipherRequest, error) {
+		return encryptCipherRequest(itemCopy, folderID, "", baseKey, nil, nil)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	created, err := withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.CipherResponse, error) {
+		return client.CreateOrgCipher(ctx, accessToken, &bwapi.CipherCreateOrgRequest{
+			Cipher:        req,
+			CollectionIDs: colIDs,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if created == nil || created.ID == "" {
+		return nil, errors.New("vault: create org cipher returned empty response")
+	}
+	if len(created.CollectionIDs) == 0 {
+		created.CollectionIDs = slices.Clone(colIDs)
 	}
 
 	v.mu.Lock()
@@ -136,25 +191,33 @@ func (v *Vault) EditItem(ctx context.Context, query string, item *bitwardenv1.It
 		return nil, err
 	}
 
-	if item.Type == bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED {
-		item.Type = bitwardenv1.CipherType(clampInt32(existing.Type))
+	itemCopy := proto.CloneOf(item)
+	if itemCopy.Type == bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED {
+		itemCopy.Type = bitwardenv1.CipherType(clampInt32(existing.Type))
 	}
-	if item.OrganizationId == "" {
-		item.OrganizationId = existing.OrganizationID
+	if itemCopy.OrganizationId == "" {
+		itemCopy.OrganizationId = existing.OrganizationID
 	}
 
-	folderID, folderErr := v.resolveOptionalFolderID(item.FolderId, item.FolderName)
+	folderID, folderErr := v.resolveOptionalFolderID(itemCopy.FolderId, itemCopy.FolderName)
 	if folderErr != nil {
 		return nil, folderErr
 	}
 
+	now := v.now()
 	req, err := v.WithSymKey(existing.OrganizationID, func(baseKey *bwcrypto.SymKey) (*bwapi.CipherRequest, error) {
 		effKey, cleanup, perr := resolveCipherKey(&existing, baseKey)
 		if perr != nil {
 			return nil, fmt.Errorf("vault: decrypt existing per-cipher key: %w", perr)
 		}
 		defer cleanup()
-		return encryptCipherRequest(item, folderID, existing.Key, effKey)
+
+		history := buildUpdatedPasswordHistory(&existing, itemCopy, effKey, now)
+		var fido2 []bwapi.Fido2CredentialAPI
+		if existing.Login != nil {
+			fido2 = slices.Clone(existing.Login.Fido2Credentials)
+		}
+		return encryptCipherRequest(itemCopy, folderID, existing.Key, effKey, history, fido2)
 	})
 	if err != nil {
 		return nil, err
@@ -169,28 +232,138 @@ func (v *Vault) EditItem(ctx context.Context, query string, item *bitwardenv1.It
 	if updated == nil || updated.ID == "" {
 		return nil, errors.New("vault: update cipher returned empty response")
 	}
+	if len(updated.CollectionIDs) == 0 && len(existing.CollectionIDs) > 0 {
+		updated.CollectionIDs = slices.Clone(existing.CollectionIDs)
+	}
 
-	v.mu.Lock()
-	if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
-		v.mu.Unlock()
-		return nil, ErrLocked
-	}
-	replaced := false
-	for i := range v.rawCiphers {
-		if v.rawCiphers[i].ID == existing.ID {
-			v.rawCiphers[i] = *updated
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		v.rawCiphers = append(v.rawCiphers, *updated)
-	}
-	v.resetIdleTimerLocked()
-	v.mu.Unlock()
+	v.upsertCachedCipherLocked(existing.ID, updated)
 	memsec.PurgeSecretHeap()
 
 	return v.GetItem(updated.ID)
+}
+
+// ShareItem irreversibly moves a personal cipher into an organization and collections,
+// re-encrypting all item secrets, custom fields, passkeys, and password history under the org key.
+func (v *Vault) ShareItem(ctx context.Context, query, orgQuery string, collectionQueries []string) (*bitwardenv1.ItemDetail, error) {
+	existing, err := v.findCipher(query)
+	if err != nil {
+		return nil, err
+	}
+	if existing.OrganizationID != "" {
+		return nil, fmt.Errorf("%w: item %q already belongs to an organization", ErrInvalidInput, existing.ID)
+	}
+
+	orgID, err := v.resolveOrganizationID(orgQuery)
+	if err != nil {
+		return nil, err
+	}
+	colIDs, err := v.resolveCollectionIDs(orgID, collectionQueries)
+	if err != nil {
+		return nil, err
+	}
+
+	type decryptedSharePayload struct {
+		detail *bitwardenv1.ItemDetail
+		hist   []bwapi.PasswordHistoryAPI
+		fido2  []bwapi.Fido2CredentialAPI
+	}
+	payload, err := v.WithSymKey("", func(userKey *bwcrypto.SymKey) (decryptedSharePayload, error) {
+		detail, plainHist, plainFido2, derr := decryptCipherForReencrypt(&existing, userKey)
+		if derr != nil {
+			return decryptedSharePayload{}, derr
+		}
+		return decryptedSharePayload{detail: detail, hist: plainHist, fido2: plainFido2}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	detail, plainHist, plainFido2 := payload.detail, payload.hist, payload.fido2
+	defer wipeReencryptSecrets(detail, plainHist, plainFido2)
+
+	detail.OrganizationId = orgID
+	req, err := v.WithSymKey(orgID, func(orgKey *bwcrypto.SymKey) (*bwapi.CipherRequest, error) {
+		encHist, herr := encryptPasswordHistoryRaw(plainHist, orgKey)
+		if herr != nil {
+			return nil, herr
+		}
+		encFido2, ferr := encryptFido2CredsFull(plainFido2, orgKey)
+		if ferr != nil {
+			return nil, ferr
+		}
+		return encryptCipherRequest(detail, existing.FolderID, "", orgKey, encHist, encFido2)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	updated, err := withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.CipherResponse, error) {
+		return client.ShareCipher(ctx, accessToken, existing.ID, &bwapi.CipherShareRequest{
+			Cipher:        req,
+			CollectionIDs: colIDs,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if updated == nil || updated.ID == "" {
+		return nil, errors.New("vault: share cipher returned empty response")
+	}
+	if len(updated.CollectionIDs) == 0 {
+		updated.CollectionIDs = slices.Clone(colIDs)
+	}
+
+	v.upsertCachedCipherLocked(existing.ID, updated)
+	memsec.PurgeSecretHeap()
+
+	return v.GetItem(updated.ID)
+}
+
+// UpdateItemCollections replaces the collection assignments on an organization cipher.
+func (v *Vault) UpdateItemCollections(ctx context.Context, query string, collectionQueries []string) (*bitwardenv1.ItemDetail, error) {
+	existing, err := v.findCipher(query)
+	if err != nil {
+		return nil, err
+	}
+	if existing.OrganizationID == "" {
+		return nil, fmt.Errorf("%w: item %q is personal; share it into an organization first", ErrInvalidInput, existing.ID)
+	}
+	colIDs, err := v.resolveCollectionIDs(existing.OrganizationID, collectionQueries)
+	if err != nil {
+		return nil, err
+	}
+
+	updated, err := withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.CipherResponse, error) {
+		return client.UpdateCipherCollections(ctx, accessToken, existing.ID, colIDs)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	next := existing
+	if updated != nil && updated.ID != "" {
+		next = *updated
+	}
+	next.CollectionIDs = slices.Clone(colIDs)
+	v.upsertCachedCipherLocked(existing.ID, &next)
+
+	return v.GetItem(existing.ID)
+}
+
+func (v *Vault) upsertCachedCipherLocked(id string, updated *bwapi.CipherResponse) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
+		return
+	}
+	for i := range v.rawCiphers {
+		if v.rawCiphers[i].ID == id {
+			v.rawCiphers[i] = *updated
+			v.resetIdleTimerLocked()
+			return
+		}
+	}
+	v.rawCiphers = append(v.rawCiphers, *updated)
+	v.resetIdleTimerLocked()
 }
 
 // DeleteItem deletes (trash by default, or permanent when permanent=true) the matching item.
@@ -255,6 +428,50 @@ func (v *Vault) CreateFolder(ctx context.Context, name string) (*bitwardenv1.Fol
 	v.mu.Unlock()
 
 	return &bitwardenv1.Folder{Id: created.ID, Name: trimmed}, nil
+}
+
+// EditFolder renames an existing folder on Bitwarden and in cache.
+func (v *Vault) EditFolder(ctx context.Context, query, newName string) (*bitwardenv1.Folder, error) {
+	trimmed := strings.TrimSpace(newName)
+	if trimmed == "" {
+		return nil, fmt.Errorf("%w: new folder name is required", ErrInvalidInput)
+	}
+	folder, err := v.findFolder(query)
+	if err != nil {
+		return nil, err
+	}
+
+	encName, err := v.WithSymKey("", func(sym *bwcrypto.SymKey) (string, error) {
+		return bwcrypto.EncryptSym([]byte(trimmed), sym)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	updated, err := withAuthedAPI(ctx, v, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.FolderResponse, error) {
+		return client.UpdateFolder(ctx, accessToken, folder.ID, &bwapi.FolderRequest{Name: encName})
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	v.mu.Lock()
+	if v.state == bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+		for i := range v.rawFolders {
+			if v.rawFolders[i].ID == folder.ID {
+				if updated != nil && updated.ID != "" {
+					v.rawFolders[i] = *updated
+				} else {
+					v.rawFolders[i].Name = encName
+				}
+				break
+			}
+		}
+		v.resetIdleTimerLocked()
+	}
+	v.mu.Unlock()
+
+	return &bitwardenv1.Folder{Id: folder.ID, Name: trimmed}, nil
 }
 
 // DeleteFolder permanently deletes a folder matching ID or name and clears FolderID on cached items.
@@ -340,7 +557,13 @@ func (v *Vault) findFolder(query string) (bwapi.FolderResponse, error) {
 	}
 }
 
-func encryptCipherRequest(item *bitwardenv1.ItemDetail, folderID, existingKey string, key *bwcrypto.SymKey) (*bwapi.CipherRequest, error) {
+func encryptCipherRequest(
+	item *bitwardenv1.ItemDetail,
+	folderID, existingKey string,
+	key *bwcrypto.SymKey,
+	passwordHistory []bwapi.PasswordHistoryAPI,
+	fido2Creds []bwapi.Fido2CredentialAPI,
+) (*bwapi.CipherRequest, error) {
 	enc := func(s string) (string, error) {
 		if s == "" {
 			return "", nil
@@ -354,9 +577,17 @@ func encryptCipherRequest(item *bitwardenv1.ItemDetail, folderID, existingKey st
 	}
 
 	req := &bwapi.CipherRequest{
-		Type:     int(item.Type),
-		Name:     nameEnc,
-		Favorite: item.Favorite,
+		Type:            int(item.Type),
+		Name:            nameEnc,
+		Favorite:        item.Favorite,
+		Reprompt:        int(item.Reprompt),
+		PasswordHistory: passwordHistory,
+	}
+	if len(req.PasswordHistory) == 0 && len(item.PasswordHistory) > 0 {
+		req.PasswordHistory, err = encryptProtoPasswordHistory(item.PasswordHistory, enc)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if folderID != "" {
 		req.FolderID = &folderID
@@ -380,6 +611,9 @@ func encryptCipherRequest(item *bitwardenv1.ItemDetail, folderID, existingKey st
 	switch item.Type {
 	case bitwardenv1.CipherType_CIPHER_TYPE_LOGIN:
 		req.Login, err = encryptLoginAPI(item.Login, enc)
+		if err == nil && req.Login != nil && len(fido2Creds) > 0 {
+			req.Login.Fido2Credentials = fido2Creds
+		}
 	case bitwardenv1.CipherType_CIPHER_TYPE_SECURE_NOTE:
 		req.SecureNote = &bwapi.SecureNoteAPI{Type: 0}
 	case bitwardenv1.CipherType_CIPHER_TYPE_CARD:
@@ -402,6 +636,188 @@ func encryptCipherRequest(item *bitwardenv1.ItemDetail, folderID, existingKey st
 		return nil, err
 	}
 	return req, nil
+}
+
+const maxPasswordHistoryEntries = 5
+
+func buildUpdatedPasswordHistory(
+	existing *bwapi.CipherResponse,
+	item *bitwardenv1.ItemDetail,
+	effKey *bwcrypto.SymKey,
+	now time.Time,
+) []bwapi.PasswordHistoryAPI {
+	hist := slices.Clone(existing.PasswordHistory)
+	if item.Login == nil || existing.Login == nil || existing.Login.Password == "" {
+		return hist
+	}
+	oldPlain, err := bwcrypto.DecryptString(existing.Login.Password, effKey)
+	if err != nil || oldPlain == "" || oldPlain == item.Login.Password {
+		return hist
+	}
+	entry := bwapi.PasswordHistoryAPI{
+		Password:     existing.Login.Password,
+		LastUsedDate: now.UTC().Format(time.RFC3339),
+	}
+	out := make([]bwapi.PasswordHistoryAPI, 0, min(len(hist)+1, maxPasswordHistoryEntries))
+	out = append(out, entry)
+	out = append(out, hist...)
+	if len(out) > maxPasswordHistoryEntries {
+		out = out[:maxPasswordHistoryEntries]
+	}
+	return out
+}
+
+func decryptCipherForReencrypt(
+	c *bwapi.CipherResponse,
+	baseKey *bwcrypto.SymKey,
+) (*bitwardenv1.ItemDetail, []bwapi.PasswordHistoryAPI, []bwapi.Fido2CredentialAPI, error) {
+	detail, err := decryptCipherDetail(c, baseKey)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	effKey, cleanup, err := resolveCipherKey(c, baseKey)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer cleanup()
+
+	var plainHist []bwapi.PasswordHistoryAPI
+	for _, h := range c.PasswordHistory {
+		pw, derr := bwcrypto.DecryptString(h.Password, effKey)
+		if derr != nil {
+			return nil, nil, nil, derr
+		}
+		plainHist = append(plainHist, bwapi.PasswordHistoryAPI{
+			Password:     pw,
+			LastUsedDate: h.LastUsedDate,
+		})
+	}
+	var plainFido2 []bwapi.Fido2CredentialAPI
+	if c.Login != nil {
+		plainFido2, err = decryptFido2CredsFull(c.Login.Fido2Credentials, effKey)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return detail, plainHist, plainFido2, nil
+}
+
+func wipeReencryptSecrets(detail *bitwardenv1.ItemDetail, plainHist []bwapi.PasswordHistoryAPI, plainFido2 []bwapi.Fido2CredentialAPI) {
+	clear(plainHist)
+	clear(plainFido2)
+	if detail != nil && detail.Login != nil {
+		detail.Login.Password = ""
+		detail.Login.Totp = ""
+	}
+}
+
+func encryptPasswordHistoryRaw(hist []bwapi.PasswordHistoryAPI, key *bwcrypto.SymKey) ([]bwapi.PasswordHistoryAPI, error) {
+	if len(hist) == 0 {
+		return nil, nil
+	}
+	out := make([]bwapi.PasswordHistoryAPI, 0, len(hist))
+	for _, h := range hist {
+		if h.Password == "" {
+			continue
+		}
+		encPW, err := bwcrypto.EncryptSym([]byte(h.Password), key)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, bwapi.PasswordHistoryAPI{
+			Password:     encPW,
+			LastUsedDate: h.LastUsedDate,
+		})
+	}
+	return out, nil
+}
+
+func encryptProtoPasswordHistory(hist []*bitwardenv1.PasswordHistoryEntry, enc func(string) (string, error)) ([]bwapi.PasswordHistoryAPI, error) {
+	out := make([]bwapi.PasswordHistoryAPI, 0, len(hist))
+	for _, h := range hist {
+		if h == nil || h.Password == "" {
+			continue
+		}
+		encPW, err := enc(h.Password)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, bwapi.PasswordHistoryAPI{
+			Password:     encPW,
+			LastUsedDate: h.LastUsedDate,
+		})
+	}
+	return out, nil
+}
+
+func fido2FieldPairs(c *bwapi.Fido2CredentialAPI) []struct {
+	val string
+	dst *string
+} {
+	return []struct {
+		val string
+		dst *string
+	}{
+		{c.CredentialID, &c.CredentialID},
+		{c.KeyType, &c.KeyType},
+		{c.KeyAlgorithm, &c.KeyAlgorithm},
+		{c.KeyCurve, &c.KeyCurve},
+		{c.KeyValue, &c.KeyValue},
+		{c.RPID, &c.RPID},
+		{c.UserHandle, &c.UserHandle},
+		{c.UserName, &c.UserName},
+		{c.Counter, &c.Counter},
+		{c.RPName, &c.RPName},
+		{c.UserDisplayName, &c.UserDisplayName},
+		{c.Discoverable, &c.Discoverable},
+	}
+}
+
+func decryptFido2CredsFull(creds []bwapi.Fido2CredentialAPI, key *bwcrypto.SymKey) ([]bwapi.Fido2CredentialAPI, error) {
+	if len(creds) == 0 {
+		return nil, nil
+	}
+	out := make([]bwapi.Fido2CredentialAPI, 0, len(creds))
+	for i := range creds {
+		src := &creds[i]
+		dec := bwapi.Fido2CredentialAPI{CreationDate: src.CreationDate}
+		srcPairs := fido2FieldPairs(src)
+		dstPairs := fido2FieldPairs(&dec)
+		for j := range srcPairs {
+			v, err := bwcrypto.DecryptString(srcPairs[j].val, key)
+			if err != nil {
+				return nil, err
+			}
+			*dstPairs[j].dst = v
+		}
+		out = append(out, dec)
+	}
+	return out, nil
+}
+
+func encryptFido2CredsFull(creds []bwapi.Fido2CredentialAPI, key *bwcrypto.SymKey) ([]bwapi.Fido2CredentialAPI, error) {
+	if len(creds) == 0 {
+		return nil, nil
+	}
+	out := make([]bwapi.Fido2CredentialAPI, 0, len(creds))
+	for i := range creds {
+		src := &creds[i]
+		res := bwapi.Fido2CredentialAPI{CreationDate: src.CreationDate}
+		srcPairs := fido2FieldPairs(src)
+		dstPairs := fido2FieldPairs(&res)
+		for i := range srcPairs {
+			if srcPairs[i].val == "" {
+				continue
+			}
+			v, err := bwcrypto.EncryptSym([]byte(srcPairs[i].val), key)
+			if err != nil {
+				return nil, err
+			}
+			*dstPairs[i].dst = v
+		}
+		out = append(out, res)
+	}
+	return out, nil
 }
 
 func encryptLoginAPI(login *bitwardenv1.LoginData, enc func(string) (string, error)) (*bwapi.LoginAPI, error) {
@@ -534,10 +950,16 @@ func encryptCustomFields(fields []*bitwardenv1.CustomField, enc func(string) (st
 		if verr != nil {
 			return nil, verr
 		}
+		var linkedID *int
+		if f.LinkedId != nil {
+			lid := int(*f.LinkedId)
+			linkedID = &lid
+		}
 		out = append(out, bwapi.FieldAPI{
-			Name:  fn,
-			Value: fv,
-			Type:  int(f.Type),
+			Name:     fn,
+			Value:    fv,
+			Type:     int(f.Type),
+			LinkedID: linkedID,
 		})
 	}
 	return out, nil

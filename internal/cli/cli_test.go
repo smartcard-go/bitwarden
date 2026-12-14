@@ -543,6 +543,14 @@ func (f *fakeClipboard) Read(_ context.Context) (string, error) {
 	return f.text, nil
 }
 
+type devAPICounts struct {
+	createOrgCipher int
+	updateCipher    int
+	shareCipher     int
+	updateCols      int
+	updateFolder    int
+}
+
 type devSetup struct {
 	run         func(args ...string) (string, string, error)
 	in          *bytes.Buffer
@@ -550,6 +558,14 @@ type devSetup struct {
 	pub         string
 	priv        string
 	promptCalls *int
+	mu          *sync.Mutex
+	counts      *devAPICounts
+}
+
+func (d devSetup) apiCounts() devAPICounts {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return *d.counts
 }
 
 func newFullDevCLISetup(t *testing.T) devSetup {
@@ -576,6 +592,20 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 		return out
 	}
 
+	rsaPriv, _ := rsa.GenerateKey(rand.Reader, 2048)
+	privDER, _ := x509.MarshalPKCS8PrivateKey(rsaPriv)
+	wrappedPriv, _ := bwcrypto.EncryptSym(privDER, userSym)
+
+	orgKey := make([]byte, 64)
+	_, _ = rand.Read(orgKey)
+	orgSym, _ := bwcrypto.ParseSymKey(orgKey)
+	defer orgSym.Clear()
+	wrappedOrgKey, _ := bwcrypto.EncryptRSAOAEPSHA1(orgKey, &rsaPriv.PublicKey)
+	encOrg := func(s string) string {
+		out, _ := bwcrypto.EncryptSym([]byte(s), orgSym)
+		return out
+	}
+
 	pubEd, privEd, _ := ed25519.GenerateKey(rand.Reader)
 	sshPub, _ := ssh.NewPublicKey(pubEd)
 	privBlock, _ := ssh.MarshalPrivateKey(privEd, "alice@work")
@@ -596,9 +626,14 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 	}, auth.HIDHandler())
 
 	var mu sync.Mutex
+	var counts devAPICounts
 	nextCipherID := 10
 	nextFolderID := 10
 	folders := []bwapi.FolderResponse{{ID: "f1", Name: enc("Personal")}}
+	collections := []bwapi.CollectionResponse{
+		{ID: "col1", OrganizationID: "org1", Name: encOrg("Prod")},
+		{ID: "col2", OrganizationID: "org1", Name: encOrg("Oncall")},
+	}
 	ciphers := []bwapi.CipherResponse{
 		{
 			ID: "c1", FolderID: "f1", Type: 1, Name: enc("GitHub"), Notes: enc("gh notes"),
@@ -607,6 +642,11 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 				Password: enc("s3cr3t-gh"),
 				Totp:     enc("GEZDGNBVGY3TQOJQ"),
 				Uris:     []bwapi.LoginURIAPI{{URI: enc("https://github.com/smartcard-go")}},
+				Fido2Credentials: []bwapi.Fido2CredentialAPI{{
+					CredentialID: enc("gh-passkey"),
+					RPID:         enc("github.com"),
+					UserName:     enc("alice"),
+				}},
 			},
 			Fields: []bwapi.FieldAPI{
 				{Name: enc("API_TOKEN"), Value: enc("tok-secret-99"), Type: 1},
@@ -637,16 +677,24 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 			return
 		}
 		_ = json.MarshalWrite(w, bwapi.TokenResponse{
-			AccessToken: "at", RefreshToken: "rt", ExpiresIn: 3600, TokenType: "Bearer", Key: protectedKey,
+			AccessToken: "at", RefreshToken: "rt", ExpiresIn: 3600, TokenType: "Bearer", Key: protectedKey, PrivateKey: wrappedPriv,
 		})
 	})
 	mux.HandleFunc("GET /api/sync", func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		_ = json.MarshalWrite(w, bwapi.SyncResponse{
-			Profile: &bwapi.ProfileResponse{ID: "u1", Email: email},
-			Folders: append([]bwapi.FolderResponse(nil), folders...),
-			Ciphers: append([]bwapi.CipherResponse(nil), ciphers...),
+			Profile: &bwapi.ProfileResponse{
+				ID:         "u1",
+				Email:      email,
+				PrivateKey: wrappedPriv,
+				Organizations: []bwapi.ProfileOrganization{{
+					ID: "org1", Name: "Engineering", Key: wrappedOrgKey, Enabled: true, Status: 2,
+				}},
+			},
+			Collections: append([]bwapi.CollectionResponse(nil), collections...),
+			Folders:     append([]bwapi.FolderResponse(nil), folders...),
+			Ciphers:     append([]bwapi.CipherResponse(nil), ciphers...),
 		})
 	})
 	mux.HandleFunc("POST /api/folders", func(w http.ResponseWriter, r *http.Request) {
@@ -662,6 +710,25 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 		folders = append(folders, resp)
 		_ = json.MarshalWrite(w, resp)
 	})
+	mux.HandleFunc("PUT /api/folders/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var req bwapi.FolderRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		counts.updateFolder++
+		resp := bwapi.FolderResponse{ID: id, Name: req.Name}
+		for i := range folders {
+			if folders[i].ID == id {
+				folders[i] = resp
+				break
+			}
+		}
+		_ = json.MarshalWrite(w, resp)
+	})
 	mux.HandleFunc("DELETE /api/folders/{id}", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -674,27 +741,21 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 		mu.Lock()
 		defer mu.Unlock()
 		nextCipherID++
-		var folderID, notes string
-		if req.FolderID != nil {
-			folderID = *req.FolderID
+		resp := devCipherResponseFromReq(fmt.Sprintf("c-%d", nextCipherID), &req, nil)
+		ciphers = append(ciphers, resp)
+		_ = json.MarshalWrite(w, resp)
+	})
+	mux.HandleFunc("POST /api/ciphers/create", func(w http.ResponseWriter, r *http.Request) {
+		var req bwapi.CipherCreateOrgRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-		if req.Notes != nil {
-			notes = *req.Notes
-		}
-		resp := bwapi.CipherResponse{
-			ID:         fmt.Sprintf("c-%d", nextCipherID),
-			Type:       req.Type,
-			Name:       req.Name,
-			FolderID:   folderID,
-			Favorite:   req.Favorite,
-			Notes:      notes,
-			Login:      req.Login,
-			SecureNote: req.SecureNote,
-			Card:       req.Card,
-			Identity:   req.Identity,
-			SSHKey:     req.SSHKey,
-			Fields:     req.Fields,
-		}
+		mu.Lock()
+		defer mu.Unlock()
+		counts.createOrgCipher++
+		nextCipherID++
+		resp := devCipherResponseFromReq(fmt.Sprintf("c-%d", nextCipherID), req.Cipher, req.CollectionIDs)
 		ciphers = append(ciphers, resp)
 		_ = json.MarshalWrite(w, resp)
 	})
@@ -705,27 +766,62 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		var folderID, notes string
-		if req.FolderID != nil {
-			folderID = *req.FolderID
+		mu.Lock()
+		defer mu.Unlock()
+		counts.updateCipher++
+		var cols []string
+		for _, c := range ciphers {
+			if c.ID == id {
+				cols = c.CollectionIDs
+				break
+			}
 		}
-		if req.Notes != nil {
-			notes = *req.Notes
+		resp := devCipherResponseFromReq(id, &req, cols)
+		for i := range ciphers {
+			if ciphers[i].ID == id {
+				ciphers[i] = resp
+				break
+			}
 		}
-		_ = json.MarshalWrite(w, bwapi.CipherResponse{
-			ID:         id,
-			Type:       req.Type,
-			Name:       req.Name,
-			FolderID:   folderID,
-			Favorite:   req.Favorite,
-			Notes:      notes,
-			Login:      req.Login,
-			SecureNote: req.SecureNote,
-			Card:       req.Card,
-			Identity:   req.Identity,
-			SSHKey:     req.SSHKey,
-			Fields:     req.Fields,
-		})
+		_ = json.MarshalWrite(w, resp)
+	})
+	mux.HandleFunc("PUT /api/ciphers/{id}/share", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var req bwapi.CipherShareRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		counts.shareCipher++
+		resp := devCipherResponseFromReq(id, req.Cipher, req.CollectionIDs)
+		for i := range ciphers {
+			if ciphers[i].ID == id {
+				ciphers[i] = resp
+				break
+			}
+		}
+		_ = json.MarshalWrite(w, resp)
+	})
+	mux.HandleFunc("PUT /api/ciphers/{id}/collections", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var req bwapi.CipherCollectionsRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		counts.updateCols++
+		for i := range ciphers {
+			if ciphers[i].ID == id {
+				ciphers[i].CollectionIDs = append([]string(nil), req.CollectionIDs...)
+				_ = json.MarshalWrite(w, ciphers[i])
+				return
+			}
+		}
+		http.NotFound(w, r)
 	})
 	mux.HandleFunc("PUT /api/ciphers/{id}/delete", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -789,6 +885,43 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 		pub:         pubAuth,
 		priv:        privPEM,
 		promptCalls: &promptCalls,
+		mu:          &mu,
+		counts:      &counts,
+	}
+}
+
+func devCipherResponseFromReq(id string, req *bwapi.CipherRequest, cols []string) bwapi.CipherResponse {
+	var folderID, orgID, notes, key string
+	if req.FolderID != nil {
+		folderID = *req.FolderID
+	}
+	if req.OrganizationID != nil {
+		orgID = *req.OrganizationID
+	}
+	if req.Notes != nil {
+		notes = *req.Notes
+	}
+	if req.Key != nil {
+		key = *req.Key
+	}
+	return bwapi.CipherResponse{
+		ID:              id,
+		OrganizationID:  orgID,
+		FolderID:        folderID,
+		CollectionIDs:   append([]string(nil), cols...),
+		Type:            req.Type,
+		Name:            req.Name,
+		Notes:           notes,
+		Key:             key,
+		Favorite:        req.Favorite,
+		Reprompt:        req.Reprompt,
+		Login:           req.Login,
+		SecureNote:      req.SecureNote,
+		Card:            req.Card,
+		Identity:        req.Identity,
+		SSHKey:          req.SSHKey,
+		Fields:          append([]bwapi.FieldAPI(nil), req.Fields...),
+		PasswordHistory: append([]bwapi.PasswordHistoryAPI(nil), req.PasswordHistory...),
 	}
 }
 

@@ -49,14 +49,17 @@ func (a *App) resolveSecretInput(val, envHint, prompt, flagName string) (string,
 
 func (a *App) itemCreateCmd() *cobra.Command {
 	var (
-		typ      string
-		folder   string
-		favorite bool
-		notes    string
-		username string
-		password string
-		uris     []string
-		totp     string
+		typ         string
+		folder      string
+		org         string
+		collections []string
+		favorite    bool
+		reprompt    bool
+		notes       string
+		username    string
+		password    string
+		uris        []string
+		totp        string
 
 		cardholder string
 		brand      string
@@ -84,14 +87,8 @@ func (a *App) itemCreateCmd() *cobra.Command {
 			if ct == bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED {
 				ct = bitwardenv1.CipherType_CIPHER_TYPE_LOGIN
 			}
-
-			resolvedPass, err := a.resolveSecretInput(password, "BITWARDEN_ITEM_PASSWORD", "Item password: ", "password")
-			if err != nil {
-				return err
-			}
-			resolvedTOTP, err := a.resolveSecretInput(totp, "BITWARDEN_ITEM_TOTP", "TOTP secret: ", "totp")
-			if err != nil {
-				return err
+			if strings.TrimSpace(org) != "" && len(collections) == 0 {
+				return clierr.Usage("--org requires at least one --collection")
 			}
 
 			customFields, err := a.parseCustomFieldSpecs(fields, hiddenFields)
@@ -99,61 +96,37 @@ func (a *App) itemCreateCmd() *cobra.Command {
 				return err
 			}
 
+			var repromptVal int32
+			if reprompt {
+				repromptVal = 1
+			}
 			detail := &bitwardenv1.ItemDetail{
-				Name:       strings.TrimSpace(args[0]),
-				Type:       ct,
-				FolderName: folder,
-				Favorite:   favorite,
-				Notes:      notes,
-				Fields:     customFields,
+				Name:           strings.TrimSpace(args[0]),
+				Type:           ct,
+				FolderName:     folder,
+				OrganizationId: strings.TrimSpace(org),
+				CollectionIds:  collections,
+				Favorite:       favorite,
+				Reprompt:       repromptVal,
+				Notes:          notes,
+				Fields:         customFields,
 			}
 
-			switch ct {
-			case bitwardenv1.CipherType_CIPHER_TYPE_LOGIN:
-				login := &bitwardenv1.LoginData{
-					Username: username,
-					Password: resolvedPass,
-					Totp:     resolvedTOTP,
-				}
-				for _, u := range uris {
-					if strings.TrimSpace(u) != "" {
-						login.Uris = append(login.Uris, &bitwardenv1.LoginUri{Uri: strings.TrimSpace(u)})
-					}
-				}
-				detail.Login = login
-			case bitwardenv1.CipherType_CIPHER_TYPE_SECURE_NOTE:
-				// Notes field handles secure note content.
-			case bitwardenv1.CipherType_CIPHER_TYPE_CARD:
-				resolvedNum, nerr := a.resolveSecretInput(number, "BITWARDEN_CARD_NUMBER", "Card number: ", "number")
-				if nerr != nil {
-					return nerr
-				}
-				resolvedCode, cerr := a.resolveSecretInput(code, "BITWARDEN_CARD_CODE", "Card security code: ", "code")
-				if cerr != nil {
-					return cerr
-				}
-				detail.Card = &bitwardenv1.CardData{
-					CardholderName: cardholder,
-					Brand:          brand,
-					Number:         resolvedNum,
-					ExpMonth:       expMonth,
-					ExpYear:        expYear,
-					Code:           resolvedCode,
-				}
-			case bitwardenv1.CipherType_CIPHER_TYPE_IDENTITY:
-				detail.Identity = &bitwardenv1.IdentityData{
-					Username: username,
-				}
-			case bitwardenv1.CipherType_CIPHER_TYPE_SSH_KEY:
-				sk, serr := buildSSHKeyData(privKeyFile, pubKeyFile)
-				if serr != nil {
-					return serr
-				}
-				detail.SshKey = sk
-			case bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED:
-				return clierr.Usage("item type is required")
-			default:
-				return clierr.Usage("unsupported item type %v", ct)
+			if err := a.populateCreateDetail(detail, &createItemInputs{
+				username:    username,
+				password:    password,
+				uris:        uris,
+				totp:        totp,
+				cardholder:  cardholder,
+				brand:       brand,
+				number:      number,
+				expMonth:    expMonth,
+				expYear:     expYear,
+				code:        code,
+				privKeyFile: privKeyFile,
+				pubKeyFile:  pubKeyFile,
+			}); err != nil {
+				return err
 			}
 
 			resp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.CreateItemResponse, error) {
@@ -170,7 +143,10 @@ func (a *App) itemCreateCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&typ, "type", "login", "item type: login, note, card, identity, ssh")
 	f.StringVar(&folder, "folder", "", "folder name or ID")
+	f.StringVar(&org, "org", "", "organization ID or name (creates item in organization)")
+	f.StringArrayVar(&collections, "collection", nil, "collection ID or name (required with --org; repeatable)")
 	f.BoolVar(&favorite, "favorite", false, "mark item as favorite")
+	f.BoolVar(&reprompt, "reprompt", false, "require master password reprompt before accessing")
 	f.StringVar(&notes, "notes", "", "item notes")
 	f.StringVar(&username, "username", "", "login or identity username")
 	f.StringVar(&password, "password", "", "login password (use '-' to read piped stdin or prompt)")
@@ -195,10 +171,86 @@ func (a *App) itemCreateCmd() *cobra.Command {
 	return cmd
 }
 
+type createItemInputs struct {
+	username    string
+	password    string
+	uris        []string
+	totp        string
+	cardholder  string
+	brand       string
+	number      string
+	expMonth    string
+	expYear     string
+	code        string
+	privKeyFile string
+	pubKeyFile  string
+}
+
+func (a *App) populateCreateDetail(detail *bitwardenv1.ItemDetail, in *createItemInputs) error {
+	switch detail.Type {
+	case bitwardenv1.CipherType_CIPHER_TYPE_LOGIN:
+		resolvedPass, err := a.resolveSecretInput(in.password, "BITWARDEN_ITEM_PASSWORD", "Item password: ", "password")
+		if err != nil {
+			return err
+		}
+		resolvedTOTP, err := a.resolveSecretInput(in.totp, "BITWARDEN_ITEM_TOTP", "TOTP secret: ", "totp")
+		if err != nil {
+			return err
+		}
+		login := &bitwardenv1.LoginData{
+			Username: in.username,
+			Password: resolvedPass,
+			Totp:     resolvedTOTP,
+		}
+		for _, u := range in.uris {
+			if trimmed := strings.TrimSpace(u); trimmed != "" {
+				login.Uris = append(login.Uris, &bitwardenv1.LoginUri{Uri: trimmed})
+			}
+		}
+		detail.Login = login
+	case bitwardenv1.CipherType_CIPHER_TYPE_SECURE_NOTE:
+		// Notes field handles secure note content.
+	case bitwardenv1.CipherType_CIPHER_TYPE_CARD:
+		resolvedNum, err := a.resolveSecretInput(in.number, "BITWARDEN_CARD_NUMBER", "Card number: ", "number")
+		if err != nil {
+			return err
+		}
+		resolvedCode, err := a.resolveSecretInput(in.code, "BITWARDEN_CARD_CODE", "Card security code: ", "code")
+		if err != nil {
+			return err
+		}
+		detail.Card = &bitwardenv1.CardData{
+			CardholderName: in.cardholder,
+			Brand:          in.brand,
+			Number:         resolvedNum,
+			ExpMonth:       in.expMonth,
+			ExpYear:        in.expYear,
+			Code:           resolvedCode,
+		}
+	case bitwardenv1.CipherType_CIPHER_TYPE_IDENTITY:
+		detail.Identity = &bitwardenv1.IdentityData{
+			Username: in.username,
+		}
+	case bitwardenv1.CipherType_CIPHER_TYPE_SSH_KEY:
+		sk, err := buildSSHKeyData(in.privKeyFile, in.pubKeyFile)
+		if err != nil {
+			return err
+		}
+		detail.SshKey = sk
+	case bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED:
+		return clierr.Usage("item type is required")
+	default:
+		return clierr.Usage("unsupported item type %v", detail.Type)
+	}
+	return nil
+}
+
 type itemEditInput struct {
 	name         string
 	folder       string
 	favorite     bool
+	reprompt     bool
+	collections  []string
 	notes        string
 	username     string
 	password     string
@@ -209,6 +261,16 @@ type itemEditInput struct {
 	removeFields []string
 }
 
+var itemEditContentFlags = []string{
+	"name", "folder", "favorite", "reprompt", "notes",
+	"username", "password", "uri", "totp",
+	"field", "hidden-field", "remove-field",
+}
+
+func hasItemFieldFlagChanged(f flagChangedChecker) bool {
+	return slices.ContainsFunc(itemEditContentFlags, f.Changed)
+}
+
 func (a *App) itemEditCmd() *cobra.Command {
 	var in itemEditInput
 
@@ -217,32 +279,58 @@ func (a *App) itemEditCmd() *cobra.Command {
 		Short: "update fields on an existing Bitwarden item",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			getResp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.GetItemResponse, error) {
-				_, vc := a.clients()
-				return vc.GetItem(ctx, &bitwardenv1.GetItemRequest{Query: args[0]})
-			})
-			if err != nil {
-				return err
-			}
-			it := getResp.Item
-			if it == nil {
-				return clierr.Explain("item lookup returned empty response", errors.New("empty item"))
-			}
-			if err := a.applyItemEditFlags(cmd.Flags(), it, &in); err != nil {
-				return err
+			flags := cmd.Flags()
+			colsChanged := flags.Changed("collection")
+			onlyCols := colsChanged && !hasItemFieldFlagChanged(flags)
+
+			var result *bitwardenv1.ItemDetail
+			if !onlyCols {
+				getResp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.GetItemResponse, error) {
+					_, vc := a.clients()
+					return vc.GetItem(ctx, &bitwardenv1.GetItemRequest{Query: args[0]})
+				})
+				if err != nil {
+					return err
+				}
+				it := getResp.Item
+				if it == nil {
+					return clierr.Explain("item lookup returned empty response", errors.New("empty item"))
+				}
+				if err := a.applyItemEditFlags(flags, it, &in); err != nil {
+					return err
+				}
+
+				editResp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.EditItemResponse, error) {
+					_, vc := a.clients()
+					return vc.EditItem(ctx, &bitwardenv1.EditItemRequest{
+						Query: it.Id,
+						Item:  it,
+					})
+				})
+				if err != nil {
+					return err
+				}
+				result = editResp.Item
 			}
 
-			editResp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.EditItemResponse, error) {
-				_, vc := a.clients()
-				return vc.EditItem(ctx, &bitwardenv1.EditItemRequest{
-					Query: it.Id,
-					Item:  it,
+			if colsChanged {
+				target := args[0]
+				if result != nil && result.Id != "" {
+					target = result.Id
+				}
+				colResp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.UpdateItemCollectionsResponse, error) {
+					_, vc := a.clients()
+					return vc.UpdateItemCollections(ctx, &bitwardenv1.UpdateItemCollectionsRequest{
+						Query:         target,
+						CollectionIds: in.collections,
+					})
 				})
-			})
-			if err != nil {
-				return err
+				if err != nil {
+					return err
+				}
+				result = colResp.Item
 			}
-			return a.renderItemDetail(editResp.Item, false)
+			return a.renderItemDetail(result, false)
 		},
 	}
 
@@ -250,6 +338,8 @@ func (a *App) itemEditCmd() *cobra.Command {
 	f.StringVar(&in.name, "name", "", "updated item name")
 	f.StringVar(&in.folder, "folder", "", "updated folder name, ID, or 'none' to clear")
 	f.BoolVar(&in.favorite, "favorite", false, "set favorite status")
+	f.BoolVar(&in.reprompt, "reprompt", false, "require master password reprompt before accessing")
+	f.StringArrayVar(&in.collections, "collection", nil, "replace organization collection assignments (repeatable)")
 	f.StringVar(&in.notes, "notes", "", "updated notes")
 	f.StringVar(&in.username, "username", "", "updated login username")
 	f.StringVar(&in.password, "password", "", "updated login password (use '-' to read piped stdin or prompt)")
@@ -275,6 +365,13 @@ func (a *App) applyItemEditFlags(f flagChangedChecker, it *bitwardenv1.ItemDetai
 	}
 	if f.Changed("favorite") {
 		it.Favorite = in.favorite
+	}
+	if f.Changed("reprompt") {
+		if in.reprompt {
+			it.Reprompt = 1
+		} else {
+			it.Reprompt = 0
+		}
 	}
 	if f.Changed("notes") {
 		it.Notes = in.notes
@@ -408,6 +505,49 @@ func (a *App) itemDeleteCmd() *cobra.Command {
 	return cmd
 }
 
+func (a *App) itemShareCmd() *cobra.Command {
+	var (
+		org         string
+		collections []string
+		force       bool
+	)
+	cmd := &cobra.Command{
+		Use:   "share ID_OR_NAME",
+		Short: "move a personal item into an organization and collections",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			org = strings.TrimSpace(org)
+			if org == "" {
+				return clierr.Usage("--org is required")
+			}
+			if len(collections) == 0 {
+				return clierr.Usage("at least one --collection is required")
+			}
+			if err := a.Prompter.Confirm(force, fmt.Sprintf("Share item %q into organization %q? Ownership transfers to the organization and cannot be undone.", args[0], org)); err != nil {
+				return err
+			}
+			resp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.ShareItemResponse, error) {
+				_, vc := a.clients()
+				return vc.ShareItem(ctx, &bitwardenv1.ShareItemRequest{
+					Query:          args[0],
+					OrganizationId: org,
+					CollectionIds:  collections,
+				})
+			})
+			if err != nil {
+				return err
+			}
+			return a.renderItemDetail(resp.Item, false)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&org, "org", "", "target organization ID or name")
+	f.StringArrayVar(&collections, "collection", nil, "target collection ID or name (repeatable)")
+	f.BoolVarP(&force, "force", "y", false, "skip confirmation prompt")
+	cobrax.ApplyNoFileCompletions(cmd)
+	return cmd
+}
+
 func (a *App) folderCreateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "create NAME",
@@ -432,6 +572,41 @@ func (a *App) folderCreateCmd() *cobra.Command {
 			return s.Flush()
 		},
 	}
+}
+
+func (a *App) folderEditCmd() *cobra.Command {
+	var name string
+	cmd := &cobra.Command{
+		Use:   "edit ID_OR_NAME",
+		Short: "rename an encrypted vault folder",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				return clierr.Usage("--name is required")
+			}
+			resp, err := withAutoUnlock(cmd.Context(), a, func(ctx context.Context) (*bitwardenv1.EditFolderResponse, error) {
+				_, vc := a.clients()
+				return vc.EditFolder(ctx, &bitwardenv1.EditFolderRequest{
+					Query: args[0],
+					Name:  name,
+				})
+			})
+			if err != nil {
+				return err
+			}
+			if a.isStructuredOutput() {
+				return a.WriteOutput(folderJSON{ID: resp.Folder.Id, Name: resp.Folder.Name})
+			}
+			s := sheet.New(a.Out)
+			s.Row("ID", resp.Folder.Id)
+			s.Row("Name", resp.Folder.Name)
+			return s.Flush()
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "updated folder name")
+	cobrax.ApplyNoFileCompletions(cmd)
+	return cmd
 }
 
 func (a *App) folderDeleteCmd() *cobra.Command {

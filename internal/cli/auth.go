@@ -125,20 +125,18 @@ func (a *App) renderStatus(st *bitwardenv1.AuthStatus) error {
 
 func (a *App) loginCmd() *cobra.Command {
 	var (
-		method    string
-		email     string
-		serverURL string
-		region    string
-		device    string
-		transport string
+		authMethod string
+		email      string
+		serverURL  string
+		region     string
 	)
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "authenticate with Bitwarden using master password or FIDO2 PRF passkey",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !cmd.Flags().Changed("method") && a.Config.AuthMethod != "" {
-				method = a.Config.AuthMethod
+			if !cmd.Flags().Changed("auth-method") && a.Config.AuthMethod != "" {
+				authMethod = a.Config.AuthMethod
 			}
 			if !cmd.Flags().Changed("email") && email == "" {
 				email = a.Config.Email
@@ -149,31 +147,23 @@ func (a *App) loginCmd() *cobra.Command {
 			if !cmd.Flags().Changed("region") && region == "" {
 				region = a.Config.Region
 			}
-			if !cmd.Flags().Changed("device") && device == "" {
-				device = a.Config.FidoDevice
-			}
-			if !cmd.Flags().Changed("transport") && a.Config.FidoTransport != "" {
-				transport = a.Config.FidoTransport
-			}
 
-			switch strings.ToLower(strings.TrimSpace(method)) {
+			switch strings.ToLower(strings.TrimSpace(authMethod)) {
 			case "", "password":
-				return a.wrapRPCError(a.loginPassword(cmd.Context(), email, serverURL, region, device, transport))
-			case "fido", "fido-prf", "passkey":
-				return a.wrapRPCError(a.loginFidoPrf(cmd.Context(), device, transport, serverURL, region))
+				return a.wrapRPCError(a.loginPassword(cmd.Context(), email, serverURL, region, a.Config.FidoDevice, a.Config.FidoTransport))
+			case "fido":
+				return a.wrapRPCError(a.loginFidoPrf(cmd.Context(), a.Config.FidoDevice, a.Config.FidoTransport, serverURL, region))
 			default:
-				return clierr.Usage("unknown login method %q (want password or fido)", method)
+				return clierr.Usage("unknown auth-method %q (want password or fido)", authMethod)
 			}
 		},
 	}
 
 	f := cmd.Flags()
-	f.StringVarP(&method, "method", "m", "password", "authentication method: password or fido (configurable via client.auth-method)")
+	f.StringVarP(&authMethod, "auth-method", "m", "password", "authentication method: password or fido")
 	f.StringVarP(&email, "email", "e", "", "Bitwarden account email")
 	f.StringVar(&serverURL, "server-url", "", "custom Bitwarden or Vaultwarden base URL")
 	f.StringVar(&region, "region", "", "Bitwarden cloud region: us or eu")
-	f.StringVarP(&device, "device", "d", "", "FIDO2 authenticator index, path, serial, or name")
-	f.StringVarP(&transport, "transport", "t", "auto", "FIDO2 transport: auto, hid, or nfc")
 	return cmd
 }
 
@@ -393,53 +383,24 @@ func (a *App) loginFidoPrf(ctx context.Context, device, transport, serverURL, re
 }
 
 func (a *App) unlockCmd() *cobra.Command {
-	var (
-		method    string
-		device    string
-		transport string
-	)
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "unlock",
-		Short: "unlock a locked vault session with master password or FIDO2 PRF",
+		Short: "unlock a locked vault session using the active login method",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !cmd.Flags().Changed("device") && device == "" {
-				device = a.Config.FidoDevice
+			auth, _ := a.clients()
+			ctx, cancel := a.rpcContext(cmd.Context())
+			stResp, err := auth.Status(ctx, &bitwardenv1.StatusRequest{})
+			cancel()
+			if err != nil {
+				return a.wrapRPCError(err)
 			}
-			if !cmd.Flags().Changed("transport") && a.Config.FidoTransport != "" {
-				transport = a.Config.FidoTransport
+			if stResp.Status != nil && stResp.Status.AuthMethod == bitwardenv1.AuthMethod_AUTH_METHOD_FIDO_PRF {
+				return a.wrapRPCError(a.unlockFidoPrf(cmd.Context(), a.Config.FidoDevice, a.Config.FidoTransport, true))
 			}
-
-			if method == "" || method == "auto" {
-				auth, _ := a.clients()
-				ctx, cancel := a.rpcContext(cmd.Context())
-				stResp, err := auth.Status(ctx, &bitwardenv1.StatusRequest{})
-				cancel()
-				if err != nil {
-					return a.wrapRPCError(err)
-				}
-				if stResp.Status != nil && stResp.Status.AuthMethod == bitwardenv1.AuthMethod_AUTH_METHOD_FIDO_PRF {
-					method = "fido"
-				} else {
-					method = "password"
-				}
-			}
-
-			switch strings.ToLower(strings.TrimSpace(method)) {
-			case "password":
-				return a.wrapRPCError(a.unlockPassword(cmd.Context(), true))
-			case "fido", "fido-prf", "passkey":
-				return a.wrapRPCError(a.unlockFidoPrf(cmd.Context(), device, transport, true))
-			default:
-				return clierr.Usage("unknown unlock method %q (want auto, password, or fido)", method)
-			}
+			return a.wrapRPCError(a.unlockPassword(cmd.Context(), true))
 		},
 	}
-	f := cmd.Flags()
-	f.StringVarP(&method, "method", "m", "auto", "unlock method: auto, password, or fido")
-	f.StringVarP(&device, "device", "d", "", "FIDO2 authenticator index, path, serial, or name")
-	f.StringVarP(&transport, "transport", "t", "auto", "FIDO2 transport: auto, hid, or nfc")
-	return cmd
 }
 
 func (a *App) unlockQuiet(parent context.Context) error {
@@ -616,21 +577,18 @@ func (a *App) fidoCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "fido",
 		Short: "inspect FIDO2 authenticators attached to bitwarden-server",
+		Args:  cobra.NoArgs,
 	}
-	var transport string
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "list FIDO2 authenticators visible to bitwarden-server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !cmd.Flags().Changed("transport") && a.Config.FidoTransport != "" {
-				transport = a.Config.FidoTransport
-			}
 			auth, _ := a.clients()
 			ctx, cancel := a.rpcContext(cmd.Context())
 			defer cancel()
 
-			resp, err := auth.ListFidoDevices(ctx, &bitwardenv1.ListFidoDevicesRequest{Transport: transport})
+			resp, err := auth.ListFidoDevices(ctx, &bitwardenv1.ListFidoDevicesRequest{Transport: a.Config.FidoTransport})
 			if err != nil {
 				return a.wrapRPCError(err)
 			}
@@ -665,7 +623,6 @@ func (a *App) fidoCmd() *cobra.Command {
 			return s.Flush()
 		},
 	}
-	listCmd.Flags().StringVarP(&transport, "transport", "t", "auto", "transport: auto, hid, or nfc")
 	cmd.AddCommand(listCmd)
 	return cmd
 }

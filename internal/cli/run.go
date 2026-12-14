@@ -21,6 +21,31 @@ import (
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 )
 
+// SecretRef represents a parsed bw://<item>/<field> secret URI reference.
+type SecretRef struct {
+	Item  string
+	Field string
+}
+
+// ParseSecretRef parses a bw://<item>/<field> URI, splitting on the last slash so
+// item names containing slashes (for example "prod/db") are supported cleanly.
+func ParseSecretRef(raw string) (SecretRef, error) {
+	if !strings.HasPrefix(raw, "bw://") {
+		return SecretRef{}, fmt.Errorf("invalid secret reference %q: must start with bw://", raw)
+	}
+	rest := strings.TrimPrefix(raw, "bw://")
+	idx := strings.LastIndex(rest, "/")
+	if idx <= 0 || idx >= len(rest)-1 {
+		return SecretRef{}, fmt.Errorf("invalid secret reference %q: expected bw://<item>/<field>", raw)
+	}
+	item := strings.TrimSpace(rest[:idx])
+	field := strings.TrimSpace(rest[idx+1:])
+	if item == "" || field == "" {
+		return SecretRef{}, fmt.Errorf("invalid secret reference %q: empty item or field", raw)
+	}
+	return SecretRef{Item: item, Field: field}, nil
+}
+
 func (a *App) runCmd() *cobra.Command {
 	var (
 		envFiles  []string

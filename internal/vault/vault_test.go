@@ -381,30 +381,37 @@ func TestVaultGetItemFieldSelectors(t *testing.T) {
 		wantErr error
 	}{
 		{"GitHub", "password", "gh-pass", nil},
-		{"GitHub", "login.password", "gh-pass", nil},
-		{"GitHub", "login.username", "octocat", nil},
+		{"GitHub", "username", "octocat", nil},
+		{"GitHub", "login.password", "", vault.ErrFieldNotFound},
+		{"GitHub", "login.username", "", vault.ErrFieldNotFound},
 		{"GitHub", "totp_secret", "GEZDGNBVGY3TQOJQ", nil},
 		{"GitHub", "uri", "https://github.com/login", nil},
 		{"GitHub", "uri.1", "https://api.github.com", nil},
-		{"GitHub", "login.uri.1", "https://api.github.com", nil},
+		{"GitHub", "login.uri.1", "", vault.ErrFieldNotFound},
 		{"GitHub", "uris", "https://github.com/login\nhttps://api.github.com", nil},
 		{"GitHub", "notes", "work login", nil},
 		{"GitHub", "id", "login-1", nil},
 		{"GitHub", "type", "login", nil},
-		{"GitHub", "API_KEY", "tok-123", nil},
 		{"GitHub", "fields.api_key", "tok-123", nil},
-		{"GitHub", "email", "custom@example.com", nil},
+		{"GitHub", "API_KEY", "", vault.ErrFieldNotFound},
+		{"GitHub", "field.api_key", "", vault.ErrFieldNotFound},
+		{"GitHub", "email", "", vault.ErrFieldNotFound},
 		{"GitHub", "identity.email", "", vault.ErrFieldNotFound},
 		{"Corp Card", "card.number", "4111222233334444", nil},
-		{"Corp Card", "cvv", "987", nil},
-		{"Corp Card", "cardholder", "Alice Example", nil},
-		{"Corp Card", "brand", "Visa", nil},
+		{"Corp Card", "card.code", "987", nil},
+		{"Corp Card", "card.cardholder_name", "Alice Example", nil},
+		{"Corp Card", "card.brand", "Visa", nil},
+		{"Corp Card", "cvv", "", vault.ErrFieldNotFound},
+		{"Corp Card", "cardholder", "", vault.ErrFieldNotFound},
+		{"Corp Card", "brand", "", vault.ErrFieldNotFound},
 		{"Corp Card", "totp", "", vault.ErrNoTOTP},
 		{"Personal ID", "identity.email", "alice@identity.test", nil},
-		{"Personal ID", "phone", "+46700000000", nil},
-		{"Personal ID", "ssn", "123-45-6789", nil},
-		{"Personal ID", "username", "alice.id", nil},
-		{"Personal ID", "login.username", "", vault.ErrFieldNotFound},
+		{"Personal ID", "identity.phone", "+46700000000", nil},
+		{"Personal ID", "identity.ssn", "123-45-6789", nil},
+		{"Personal ID", "identity.username", "alice.id", nil},
+		{"Personal ID", "username", "", vault.ErrFieldNotFound},
+		{"Personal ID", "phone", "", vault.ErrFieldNotFound},
+		{"Personal ID", "ssn", "", vault.ErrFieldNotFound},
 		{"GitHub", "nonexistent", "", vault.ErrFieldNotFound},
 	}
 
@@ -425,9 +432,9 @@ func TestVaultGetItemFieldSelectors(t *testing.T) {
 		}
 	}
 
-	totpFV, err := v.GetItemField("GitHub", "login.totp")
+	totpFV, err := v.GetItemField("GitHub", "totp")
 	if err != nil || len(totpFV.Value) != 6 || totpFV.TOTPPeriod != 30 || totpFV.TOTPRemainingSeconds != 1 {
-		t.Fatalf("GetItemField(GitHub, login.totp) = (%+v, %v), want 6-digit period=30 rem=1", totpFV, err)
+		t.Fatalf("GetItemField(GitHub, totp) = (%+v, %v), want 6-digit period=30 rem=1", totpFV, err)
 	}
 }
 
@@ -670,18 +677,25 @@ func TestVaultCRUDAndSSHKeyDecryption(t *testing.T) {
 		t.Fatalf("unexpected SSH detail: %+v", sshDetail)
 	}
 	for _, tc := range []struct {
-		field string
-		want  string
+		field   string
+		want    string
+		wantErr error
 	}{
-		{"type", "ssh"},
-		{"public_key", pubAuth},
-		{"ssh.public_key", pubAuth},
-		{"private_key", privPEM},
-		{"ssh.private_key", privPEM},
-		{"fingerprint", fp},
-		{"ssh.fingerprint", fp},
+		{"type", "ssh", nil},
+		{"ssh.public_key", pubAuth, nil},
+		{"ssh.private_key", privPEM, nil},
+		{"ssh.fingerprint", fp, nil},
+		{"public_key", "", vault.ErrFieldNotFound},
+		{"private_key", "", vault.ErrFieldNotFound},
+		{"fingerprint", "", vault.ErrFieldNotFound},
 	} {
 		fv, err := v.GetItemField("Work SSH Key", tc.field)
+		if tc.wantErr != nil {
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("GetItemField(Work SSH Key, %q) err = %v, want %v", tc.field, err, tc.wantErr)
+			}
+			continue
+		}
 		if err != nil || fv.Value != tc.want {
 			t.Fatalf("GetItemField(Work SSH Key, %q) = (%+v, %v), want %q", tc.field, fv, err, tc.want)
 		}

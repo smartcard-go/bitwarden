@@ -104,18 +104,17 @@ type ClientConfig struct {
 	CopyTTL       time.Duration
 	AutoUnlock    bool
 	Output        string
-	JSON          bool
 }
 
 // NormalizeOutputFormat validates and normalizes an output format string into
-// "text", "json", or "yaml". Empty defaults to "text", and "yml" aliases "yaml".
+// "text", "json", or "yaml". Empty defaults to "text".
 func NormalizeOutputFormat(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "text":
 		return "text", nil
 	case "json":
 		return "json", nil
-	case "yaml", "yml":
+	case "yaml":
 		return "yaml", nil
 	default:
 		return "", clierr.Usage("unknown output format %q (want text, json, or yaml)", raw)
@@ -179,15 +178,15 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 		configFile = os.Getenv("BITWARDEN_CONFIG")
 	}
 	defaults := map[string]any{
-		"auth-method": "password",
-		"socket":      ipc.DefaultSocketPath("bitwarden-server", "bw.sock"),
-		"log-level":   "warn",
-		"log-format":  "text",
-		"transport":   "auto",
-		"timeout":     "30s",
-		"copy-ttl":    "30s",
-		"auto-unlock": false,
-		"output":      "text",
+		"auth-method":    "password",
+		"socket":         ipc.DefaultSocketPath("bitwarden-server", "bw.sock"),
+		"log-level":      "warn",
+		"log-format":     "text",
+		"fido-transport": "auto",
+		"timeout":        "30s",
+		"copy-ttl":       "30s",
+		"auto-unlock":    false,
+		"output":         "text",
 	}
 	v, used, err := clikitcfg.Load(cmd, clikitcfg.Options{
 		AppName:       AppName,
@@ -212,54 +211,26 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 			LogLevel:   resolveString(v, cmd, "log-level", "client.log-level", "log-level"),
 			LogFormat:  resolveString(v, cmd, "log-format", "client.log-format", "log-format"),
 		},
-		AuthMethod:    resolveStringWithEnvAliases(v, cmd, "method", []string{"auth-method", "method"}, "client.auth-method", "client.method", "auth-method", "method"),
+		AuthMethod:    resolveString(v, cmd, "auth-method", "client.auth-method", "auth-method"),
 		Email:         resolveString(v, cmd, "email", "client.email", "email"),
 		ServerURL:     resolveString(v, cmd, "server-url", "client.server-url", "server.server-url", "server-url"),
 		Region:        resolveString(v, cmd, "region", "client.region", "server.region", "region"),
-		FidoTransport: resolveString(v, cmd, "transport", "client.transport", "client.fido-transport", "transport"),
-		FidoDevice:    resolveString(v, cmd, "device", "client.device", "client.fido-device", "device"),
+		FidoTransport: resolveString(v, cmd, "fido-transport", "client.fido-transport", "server.fido-transport", "fido-transport"),
+		FidoDevice:    resolveString(v, cmd, "fido-device", "client.fido-device", "server.fido-device", "fido-device"),
 		Timeout:       resolveDuration(v, cmd, "timeout", 30*time.Second, "client.timeout", "timeout"),
 		CopyTTL:       resolveDuration(v, cmd, "copy-ttl", 30*time.Second, "client.copy-ttl", "copy-ttl"),
 		AutoUnlock:    resolveBool(v, cmd, "auto-unlock", "client.auto-unlock", "auto-unlock"),
 		Output:        output,
-		JSON:          output == "json",
 	}
 	return cfg, nil
 }
 
 func resolveClientOutput(v *viper.Viper, cmd *cobra.Command) (string, error) {
-	if cmd != nil && cmd.Flags().Changed("output") && cmd.Flags().Changed("json") {
-		norm, err := NormalizeOutputFormat(v.GetString("output"))
-		if err != nil {
-			return "", err
-		}
-		jsonFlag := v.GetBool("json")
-		if (jsonFlag && norm != "json") || (!jsonFlag && norm == "json") {
-			return "", clierr.Usage("conflicting flags --json and --output %s", norm)
-		}
-		return norm, nil
-	}
 	if cmd != nil && cmd.Flags().Changed("output") {
 		return NormalizeOutputFormat(v.GetString("output"))
 	}
-	if cmd != nil && cmd.Flags().Changed("json") {
-		if v.GetBool("json") {
-			return "json", nil
-		}
-		return "text", nil
-	}
 	if val, ok := lookupEnv("output"); ok {
 		return NormalizeOutputFormat(val)
-	}
-	if val, ok := lookupEnv("json"); ok {
-		b, err := strconv.ParseBool(strings.TrimSpace(val))
-		if err != nil {
-			return "", clierr.Usage("invalid BITWARDEN_JSON value %q: %v", val, err)
-		}
-		if b {
-			return "json", nil
-		}
-		return "text", nil
 	}
 	if v.InConfig("client.output") {
 		return NormalizeOutputFormat(v.GetString("client.output"))
@@ -267,36 +238,25 @@ func resolveClientOutput(v *viper.Viper, cmd *cobra.Command) (string, error) {
 	if v.InConfig("output") {
 		return NormalizeOutputFormat(v.GetString("output"))
 	}
-	if (v.InConfig("client.json") && v.GetBool("client.json")) || (v.InConfig("json") && v.GetBool("json")) {
-		return "json", nil
-	}
 	return "text", nil
 }
 
 func resolveString(v *viper.Viper, cmd *cobra.Command, flagKey string, yamlKeys ...string) string {
-	return resolveStringWithEnvAliases(v, cmd, flagKey, []string{flagKey}, yamlKeys...)
-}
-
-func resolveStringWithEnvAliases(v *viper.Viper, cmd *cobra.Command, flagKey string, envKeys []string, yamlKeys ...string) string {
 	if cmd != nil && cmd.Flags().Changed(flagKey) {
 		return v.GetString(flagKey)
 	}
-	for _, ek := range envKeys {
-		if val, ok := lookupEnv(ek); ok {
-			return val
-		}
+	if val, ok := lookupEnv(flagKey); ok {
+		return val
 	}
 	for _, k := range yamlKeys {
 		if v.InConfig(k) {
 			return v.GetString(k)
 		}
 	}
-	for _, k := range envKeys {
-		if val := v.GetString(k); val != "" {
-			return val
-		}
+	if val := v.GetString(flagKey); val != "" {
+		return val
 	}
-	return v.GetString(flagKey)
+	return ""
 }
 
 func resolveBool(v *viper.Viper, cmd *cobra.Command, flagKey string, yamlKeys ...string) bool {

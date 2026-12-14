@@ -245,15 +245,15 @@ func TestCLICommandsEndToEnd(t *testing.T) {
 	}
 
 	// passwordless FIDO PRF login
-	out, _, err = runCLI("login", "--method", "fido", "--transport", "hid")
+	out, _, err = runCLI("login", "--auth-method", "fido", "--fido-transport", "hid")
 	if err != nil || !strings.Contains(out, "unlocked") {
-		t.Fatalf("login --method fido = (%q, %v)", out, err)
+		t.Fatalf("login --auth-method fido = (%q, %v)", out, err)
 	}
 
-	// status --json
-	out, _, err = runCLI("status", "--json")
+	// status -o json
+	out, _, err = runCLI("status", "-o", "json")
 	if err != nil || !strings.Contains(out, `"state": "unlocked"`) {
-		t.Fatalf("status --json = (%q, %v)", out, err)
+		t.Fatalf("status -o json = (%q, %v)", out, err)
 	}
 
 	// item list, folder list
@@ -276,27 +276,25 @@ func TestCLICommandsEndToEnd(t *testing.T) {
 		t.Fatalf("item get --show-password = (%q, %v)", out, err)
 	}
 
-	// item password --raw in non-TTY omits trailing newline
-	out, _, err = runCLI("item", "password", "GitHub", "--raw")
+	// item get -f password / username / totp in non-TTY omits trailing newline
+	out, _, err = runCLI("item", "get", "GitHub", "-f", "password")
 	if err != nil || out != "s3cr3t-gh" {
-		t.Fatalf("item password --raw = %q (%v), want exact 's3cr3t-gh'", out, err)
+		t.Fatalf("item get -f password = %q (%v), want exact 's3cr3t-gh'", out, err)
 	}
-
-	// item username & totp
-	out, _, err = runCLI("item", "username", "GitHub", "--raw")
+	out, _, err = runCLI("item", "get", "GitHub", "-f", "username")
 	if err != nil || out != "alice" {
-		t.Fatalf("item username --raw = %q (%v)", out, err)
+		t.Fatalf("item get -f username = %q (%v)", out, err)
 	}
-	out, _, err = runCLI("item", "totp", "GitHub", "--raw")
+	out, _, err = runCLI("item", "get", "GitHub", "-f", "totp")
 	if err != nil || len(out) != 6 {
-		t.Fatalf("item totp --raw = %q (%v)", out, err)
+		t.Fatalf("item get -f totp = %q (%v)", out, err)
 	}
 
-	// lock -> auto unlock via FIDO PRF -> logout
+	// lock -> auto unlock via active FIDO PRF method -> logout
 	if _, _, err := runCLI("lock"); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
-	out, _, err = runCLI("unlock", "--transport", "hid")
+	out, _, err = runCLI("unlock", "--fido-transport", "hid")
 	if err != nil || !strings.Contains(out, "unlocked") {
 		t.Fatalf("unlock = (%q, %v)", out, err)
 	}
@@ -309,7 +307,7 @@ func TestCLIStructuredOutputYAMLAndJSON(t *testing.T) {
 	runCLI, _ := newTestCLISetup(t)
 
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n  transport: hid\n  output: yaml\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n  fido-transport: hid\n  output: yaml\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -372,33 +370,33 @@ func TestCLIStructuredOutputYAMLAndJSON(t *testing.T) {
 		t.Fatalf("unexpected item YAML: %#v", itemMap)
 	}
 
-	// item get -f custom field in YAML and item field selector in YAML/raw
-	out, _, err = runCLI("--config", cfgPath, "item", "get", "GitHub", "-f", "API_TOKEN")
+	// item get -f canonical custom field & card selectors in YAML and text
+	out, _, err = runCLI("--config", cfgPath, "item", "get", "GitHub", "-f", "fields.API_TOKEN")
 	if err != nil {
-		t.Fatalf("item get -f API_TOKEN: %v", err)
+		t.Fatalf("item get -f fields.API_TOKEN: %v", err)
 	}
 	var fieldMap map[string]any
 	if err := yaml.Unmarshal([]byte(out), &fieldMap); err != nil {
 		t.Fatalf("yaml.Unmarshal item get -f: %v\n%s", err, out)
 	}
-	if fieldMap["field"] != "API_TOKEN" || fieldMap["value"] != "tok-secret-99" {
+	if fieldMap["field"] != "fields.API_TOKEN" || fieldMap["value"] != "tok-secret-99" {
 		t.Fatalf("unexpected field YAML: %#v", fieldMap)
 	}
 
-	out, _, err = runCLI("--config", cfgPath, "item", "field", "Corp Card", "card.number")
+	out, _, err = runCLI("--config", cfgPath, "item", "get", "Corp Card", "-f", "card.number")
 	if err != nil {
-		t.Fatalf("item field card.number: %v", err)
+		t.Fatalf("item get -f card.number: %v", err)
 	}
 	if err := yaml.Unmarshal([]byte(out), &fieldMap); err != nil {
-		t.Fatalf("yaml.Unmarshal item field: %v\n%s", err, out)
+		t.Fatalf("yaml.Unmarshal card.number: %v\n%s", err, out)
 	}
 	if fieldMap["field"] != "card.number" || fieldMap["value"] != "42424242" {
 		t.Fatalf("unexpected item field YAML: %#v", fieldMap)
 	}
 
-	out, _, err = runCLI("--config", cfgPath, "item", "field", "Corp Card", "cvv", "-o", "text", "--raw")
+	out, _, err = runCLI("--config", cfgPath, "item", "get", "Corp Card", "-f", "card.code", "-o", "text")
 	if err != nil || out != "321" {
-		t.Fatalf("item field cvv --raw = (%q, %v), want 321", out, err)
+		t.Fatalf("item get -f card.code = (%q, %v), want 321", out, err)
 	}
 
 	// folder list YAML
@@ -416,7 +414,7 @@ func TestCLICompleteDynamic(t *testing.T) {
 	runCLI, _ := newTestCLISetup(t)
 
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n  transport: hid\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n  fido-transport: hid\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -445,38 +443,31 @@ func TestCLICompleteDynamic(t *testing.T) {
 		t.Fatalf("__complete item get git = (%q, %v)", out, err)
 	}
 
-	// 3) item totp completes only items configured with TOTP.
-	out, _, err = runCLI("--config", cfgPath, "__complete", "item", "totp", "")
-	if err != nil || !strings.Contains(out, "GitHub") || strings.Contains(out, "Corp Card") || strings.Contains(out, "DupWork") {
-		t.Fatalf("__complete item totp = (%q, %v)", out, err)
-	}
-
-	// 4) item field completes populated fields + custom field names for the selected item only.
-	out, _, err = runCLI("--config", cfgPath, "__complete", "item", "field", "GitHub", "")
+	// 3) --field completion suggests canonical fields only (fields.<name>, no duplicate bare custom field).
+	out, _, err = runCLI("--config", cfgPath, "__complete", "item", "get", "GitHub", "--field", "")
 	if err != nil {
-		t.Fatalf("__complete item field GitHub: %v", err)
+		t.Fatalf("__complete item get GitHub --field: %v", err)
 	}
-	for _, want := range []string{"password\tLogin password", "API_TOKEN\tCustom field", "fields.API_TOKEN\tCustom field", "uri\tPrimary login URI", "notes\tItem notes"} {
+	for _, want := range []string{"password\tLogin password", "fields.API_TOKEN\tCustom field", "uri\tPrimary login URI", "notes\tItem notes"} {
 		if !strings.Contains(out, want) {
-			t.Fatalf("__complete item field GitHub missing %q in:\n%s", want, out)
+			t.Fatalf("__complete item get GitHub --field missing %q in:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "card.number") || strings.Contains(out, "s3cr3t-gh") || strings.Contains(out, "tok-secret-99") {
-		t.Fatalf("__complete item field GitHub leaked unexpected field or secret:\n%s", out)
+	if strings.Contains(out, "\nAPI_TOKEN\t") || strings.Contains(out, "card.number") || strings.Contains(out, "s3cr3t-gh") || strings.Contains(out, "tok-secret-99") {
+		t.Fatalf("__complete item get GitHub --field leaked unexpected field or secret:\n%s", out)
 	}
 
-	out, _, err = runCLI("--config", cfgPath, "__complete", "item", "field", "Corp Card", "")
+	out, _, err = runCLI("--config", cfgPath, "__complete", "item", "get", "Corp Card", "--field", "")
 	if err != nil || !strings.Contains(out, "card.number") || !strings.Contains(out, "card.code") {
-		t.Fatalf("__complete item field Corp Card = (%q, %v)", out, err)
+		t.Fatalf("__complete item get Corp Card --field = (%q, %v)", out, err)
 	}
 
-	// 5) --field flag completion uses item arg when present.
-	out, _, err = runCLI("--config", cfgPath, "__complete", "item", "get", "GitHub", "--field", "api")
-	if err != nil || !strings.Contains(out, "API_TOKEN") {
-		t.Fatalf("__complete item get GitHub --field api = (%q, %v)", out, err)
+	out, _, err = runCLI("--config", cfgPath, "__complete", "item", "get", "GitHub", "--field", "fields.api")
+	if err != nil || !strings.Contains(out, "fields.API_TOKEN") {
+		t.Fatalf("__complete item get GitHub --field fields.api = (%q, %v)", out, err)
 	}
 
-	// 6) --folder and --output flag completion.
+	// 4) --folder and --output flag completion.
 	out, _, err = runCLI("--config", cfgPath, "__complete", "item", "list", "--folder", "")
 	if err != nil || !strings.Contains(out, "Personal\tf1") {
 		t.Fatalf("__complete item list --folder = (%q, %v)", out, err)
@@ -486,7 +477,7 @@ func TestCLICompleteDynamic(t *testing.T) {
 		t.Fatalf("__complete -o = (%q, %v)", out, err)
 	}
 
-	// 7) Degrades gracefully when vault is locked without returning error or leaking items.
+	// 5) Degrades gracefully when vault is locked without returning error or leaking items.
 	if _, _, err := runCLI("--config", cfgPath, "lock"); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
@@ -503,11 +494,11 @@ func TestCLILoginUsesConfiguredAuthMethodAndTransport(t *testing.T) {
 	runCLI, _ := newTestCLISetup(t)
 
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n  transport: hid\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n  fido-transport: hid\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	out, _, err := runCLI("--config", cfgPath, "config", "show", "--json")
+	out, _, err := runCLI("--config", cfgPath, "config", "show", "-o", "json")
 	if err != nil {
 		t.Fatalf("config show: %v", err)
 	}
@@ -515,15 +506,15 @@ func TestCLILoginUsesConfiguredAuthMethodAndTransport(t *testing.T) {
 		t.Fatalf("config show output unexpected:\n%s", out)
 	}
 
-	// Bare `login` with no --method or --transport must use FIDO PRF from config.yaml.
+	// Bare `login` with no --auth-method or --fido-transport must use FIDO PRF from config.yaml.
 	out, _, err = runCLI("--config", cfgPath, "login")
 	if err != nil || !strings.Contains(out, "unlocked") {
 		t.Fatalf("bare login with configured auth-method=fido = (%q, %v)", out, err)
 	}
 
-	out, _, err = runCLI("--config", cfgPath, "status", "--json")
+	out, _, err = runCLI("--config", cfgPath, "status", "-o", "json")
 	if err != nil || !strings.Contains(out, `"auth_method": "fido-prf"`) {
-		t.Fatalf("status --json = (%q, %v), want auth_method fido-prf", out, err)
+		t.Fatalf("status -o json = (%q, %v), want auth_method fido-prf", out, err)
 	}
 
 	if _, _, err := runCLI("--config", cfgPath, "logout"); err != nil {
@@ -797,7 +788,7 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 	setup := newFullDevCLISetup(t)
 
-	// 1. ParseSecretRef and `read bw://<item>/<field>`
+	// 1. Canonical single-field extraction with `item get -f` (no `read`, no `item pw`, no `--raw`).
 	if _, err := cli.ParseSecretRef("not-a-uri"); err == nil {
 		t.Fatal("expected error for invalid secret ref")
 	}
@@ -805,63 +796,60 @@ func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 	if err != nil || ref.Item != "prod/db" || ref.Field != "password" {
 		t.Fatalf("ParseSecretRef(slash item) = (%+v, %v)", ref, err)
 	}
-	out, _, err := setup.run("read", "bw://GitHub/password", "--raw")
+	out, _, err := setup.run("item", "get", "GitHub", "-f", "password")
 	if err != nil || out != "s3cr3t-gh" {
-		t.Fatalf("read password = (%q, %v)", out, err)
+		t.Fatalf("item get -f password = (%q, %v)", out, err)
 	}
-	out, _, err = setup.run("read", "bw://Corp Card/card.number", "-o", "json")
+	out, _, err = setup.run("item", "get", "Corp Card", "-f", "card.number", "-o", "json")
 	if err != nil || !strings.Contains(out, `"42424242"`) {
-		t.Fatalf("read card.number -o json = (%q, %v)", out, err)
+		t.Fatalf("item get -f card.number -o json = (%q, %v)", out, err)
 	}
-	out, _, err = setup.run("read", "bw://GitHub/fields.API_TOKEN", "--raw")
+	out, _, err = setup.run("item", "get", "GitHub", "-f", "fields.API_TOKEN")
 	if err != nil || out != "tok-secret-99" {
-		t.Fatalf("read custom field = (%q, %v)", out, err)
+		t.Fatalf("item get -f fields.API_TOKEN = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("item", "get", "Work SSH Key", "-f", "ssh.public_key")
+	if err != nil || out != setup.pub {
+		t.Fatalf("item get -f ssh.public_key = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("item", "get", "GitHub", "-f", "folder")
+	if err != nil || out != "Personal" {
+		t.Fatalf("item get -f folder = (%q, %v)", out, err)
 	}
 
-	// 2. `--copy` with fake clipboard on `read` and `item pw`
-	out, errOut, err := setup.run("item", "pw", "GitHub", "-c")
+	// 2. `--copy` with fake clipboard on `item get -f`.
+	out, errOut, err := setup.run("item", "get", "GitHub", "-f", "password", "-c")
 	if err != nil || out != "" || !strings.Contains(errOut, "Copied") {
-		t.Fatalf("item pw -c = (out=%q, err=%q, %v)", out, errOut, err)
+		t.Fatalf("item get -f password -c = (out=%q, err=%q, %v)", out, errOut, err)
 	}
 	copied, _ := setup.clip.Read(t.Context())
 	if copied != "s3cr3t-gh" {
 		t.Fatalf("clipboard = %q, want s3cr3t-gh", copied)
 	}
-	if _, _, err := setup.run("read", "bw://GitHub/fields.API_TOKEN", "--copy"); err != nil {
-		t.Fatalf("read --copy: %v", err)
-	}
-	copied, _ = setup.clip.Read(t.Context())
-	if copied != "tok-secret-99" {
-		t.Fatalf("clipboard after read --copy = %q", copied)
-	}
 
-	// 3. Aliases, FolderName column, SSH key rendering & masking, and top-level `get`
-	out, _, err = setup.run("i", "ls")
+	// 3. `item list`, `item list --search`, `folder list`, and SSH key rendering/masking.
+	out, _, err = setup.run("item", "list")
 	if err != nil || !strings.Contains(out, "Personal") || !strings.Contains(out, "Work SSH Key") {
-		t.Fatalf("i ls = (%q, %v)", out, err)
+		t.Fatalf("item list = (%q, %v)", out, err)
 	}
-	out, _, err = setup.run("get", "GitHub", "-f", "password", "--raw")
-	if err != nil || out != "s3cr3t-gh" {
-		t.Fatalf("top-level get = (%q, %v)", out, err)
+	out, _, err = setup.run("item", "list", "--search", "GitHub", "--folder", "Personal", "--type", "login", "-o", "json")
+	if err != nil || !strings.Contains(out, `"GitHub"`) || strings.Contains(out, "Work SSH Key") {
+		t.Fatalf("item list --search filtered = (%q, %v)", out, err)
 	}
-	out, _, err = setup.run("i", "f", "Corp Card", "card.number", "--raw")
-	if err != nil || out != "42424242" {
-		t.Fatalf("i f = (%q, %v)", out, err)
-	}
-	out, _, err = setup.run("folders", "ls")
+	out, _, err = setup.run("folder", "list")
 	if err != nil || !strings.Contains(out, "Personal") {
-		t.Fatalf("folders ls = (%q, %v)", out, err)
+		t.Fatalf("folder list = (%q, %v)", out, err)
 	}
-	out, _, err = setup.run("get", "Work SSH Key")
+	out, _, err = setup.run("item", "get", "Work SSH Key")
 	if err != nil || !strings.Contains(out, "SSH Key") || !strings.Contains(out, setup.pub) || strings.Contains(out, "OPENSSH PRIVATE KEY") {
-		t.Fatalf("get SSH key should show pubkey and mask privkey:\n%s (%v)", out, err)
+		t.Fatalf("item get SSH key should show pubkey and mask privkey:\n%s (%v)", out, err)
 	}
-	out, _, err = setup.run("get", "Work SSH Key", "--show-password")
+	out, _, err = setup.run("item", "get", "Work SSH Key", "--show-password")
 	if err != nil || !strings.Contains(out, "OPENSSH PRIVATE KEY") {
-		t.Fatalf("get SSH key --show-password missing private key:\n%s (%v)", out, err)
+		t.Fatalf("item get SSH key --show-password missing private key:\n%s (%v)", out, err)
 	}
 
-	// 4. `run` env injection + --env-file + stdout/stderr masking + --no-masking + non-zero exit
+	// 4. `run` env injection + --env-file + stdout/stderr masking + --no-masking + non-zero exit.
 	envFile := filepath.Join(t.TempDir(), ".env.bw")
 	if err := os.WriteFile(envFile, []byte("TOK=\"bw://GitHub/fields.API_TOKEN\"\nPLAIN=hello\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -885,7 +873,7 @@ func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 		t.Fatal("expected non-nil error for child exit 42")
 	}
 
-	// 5. `git-credential` helper
+	// 5. `git-credential` helper.
 	setup.in.Reset()
 	setup.in.WriteString("protocol=https\nhost=github.com\npath=smartcard-go/bitwarden.git\n\n")
 	out, _, err = setup.run("git-credential", "get")
@@ -902,20 +890,20 @@ func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 		t.Fatalf("git-credential store = (%q, %v)", out, err)
 	}
 
-	// 6. `generate` / `gen` (does not require server)
-	out, _, err = setup.run("generate", "-l", "32", "--raw")
-	if err != nil || len(out) != 32 {
-		t.Fatalf("generate -l 32 = (len=%d, %v)", len(out), err)
+	// 6. `generate password` & `generate passphrase` (subcommands, no alias, no --raw).
+	genPass, _, err := setup.run("generate", "password", "-l", "32")
+	if err != nil || len(genPass) != 32 {
+		t.Fatalf("generate password -l 32 = (len=%d, %v)", len(genPass), err)
 	}
-	out, _, err = setup.run("gen", "--passphrase", "-w", "5", "-o", "json")
+	out, _, err = setup.run("generate", "passphrase", "-w", "5", "-o", "json")
 	if err != nil || !strings.Contains(out, `"mode": "passphrase"`) {
-		t.Fatalf("gen --passphrase -o json = (%q, %v)", out, err)
+		t.Fatalf("generate passphrase -o json = (%q, %v)", out, err)
 	}
-	if _, _, err = setup.run("gen", "--passphrase", "-w", "4", "-c"); err != nil {
-		t.Fatalf("gen -c: %v", err)
+	if _, _, err = setup.run("generate", "passphrase", "-w", "4", "-c"); err != nil {
+		t.Fatalf("generate passphrase -c: %v", err)
 	}
 
-	// 7. `doctor`
+	// 7. `doctor`.
 	out, _, err = setup.run("doctor", "-o", "json")
 	if err != nil || !strings.Contains(out, `"passed": true`) || !strings.Contains(out, `"fake-clipboard (injected)"`) {
 		t.Fatalf("doctor -o json = (%q, %v)", out, err)
@@ -925,23 +913,26 @@ func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 		t.Fatalf("doctor = (%q, %v)", out, err)
 	}
 
-	// 8. `--auto-unlock` when vault is locked must unlock transparently and keep stdout pure
+	// 8. `--auto-unlock` transparently unlocks without polluting stdout.
 	if _, _, err := setup.run("lock"); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
-	out, errOut, err = setup.run("--auto-unlock", "read", "bw://GitHub/password", "--raw")
+	out, errOut, err = setup.run("--auto-unlock", "item", "get", "GitHub", "-f", "password")
 	if err != nil || out != "s3cr3t-gh" || !strings.Contains(errOut, "unlocking") {
-		t.Fatalf("--auto-unlock read = (out=%q, errOut=%q, %v)", out, errOut, err)
+		t.Fatalf("--auto-unlock item get -f password = (out=%q, errOut=%q, %v)", out, errOut, err)
 	}
 
-	// 9. CRUD round-trip: folder create -> item create --generate -> item edit -> item delete -> folder delete
+	// 9. CRUD round-trip piping generated password via `--password -`:
+	//    folder create -> item create --password - -> item edit -> item delete -> folder delete.
 	out, _, err = setup.run("folder", "create", "Production")
 	if err != nil || !strings.Contains(out, "Production") {
 		t.Fatalf("folder create = (%q, %v)", out, err)
 	}
-	out, _, err = setup.run("item", "create", "Prod DB", "--folder", "Production", "--username", "pgadmin", "--generate", "--uri", "https://db.internal", "--field", "env=prod", "-o", "yaml")
-	if err != nil || !strings.Contains(out, "Prod DB") || !strings.Contains(out, "Production") {
-		t.Fatalf("item create = (%q, %v)", out, err)
+	setup.in.Reset()
+	setup.in.WriteString(genPass + "\n")
+	out, _, err = setup.run("item", "create", "Prod DB", "--folder", "Production", "--username", "pgadmin", "--password", "-", "--uri", "https://db.internal", "--field", "env=prod", "-o", "yaml")
+	if err != nil || !strings.Contains(out, "Prod DB") || !strings.Contains(out, genPass) {
+		t.Fatalf("item create --password - = (%q, %v)", out, err)
 	}
 	out, _, err = setup.run("item", "edit", "Prod DB", "--notes", "rotated", "--field", "env=staging", "-o", "json")
 	if err != nil || !strings.Contains(out, "rotated") || !strings.Contains(out, "staging") {
@@ -951,16 +942,12 @@ func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Deleted") {
 		t.Fatalf("item delete = (%q, %v)", out, err)
 	}
-	out, _, err = setup.run("item", "search", "GitHub", "--folder", "Personal", "--type", "login", "-o", "json")
-	if err != nil || !strings.Contains(out, `"GitHub"`) {
-		t.Fatalf("item search filtered = (%q, %v)", out, err)
-	}
 	privFile := filepath.Join(t.TempDir(), "id_ed25519")
 	if err := os.WriteFile(privFile, []byte(setup.priv), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, _, err = setup.run("item", "create", "Temp SSH Key", "--type", "ssh", "--private-key-file", privFile, "-o", "json")
-	if err != nil || !strings.Contains(out, setup.pub) || !strings.Contains(out, "SHA256:") {
+	if err != nil || !strings.Contains(out, setup.pub) || !strings.Contains(out, `"fingerprint": "SHA256:`) {
 		t.Fatalf("item create --type ssh = (%q, %v)", out, err)
 	}
 	if _, _, err = setup.run("item", "delete", "Temp SSH Key", "--permanent", "-y"); err != nil {
@@ -971,17 +958,42 @@ func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 		t.Fatalf("folder delete = (%q, %v)", out, err)
 	}
 
-	// 10. `__complete read bw://` and `__complete read bw://GitHub/`
-	out, _, err = setup.run("__complete", "read", "bw://")
-	if err != nil || !strings.Contains(out, "bw://GitHub/") || !strings.Contains(out, "bw://Work SSH Key/") {
-		t.Fatalf("__complete read bw:// = (%q, %v)", out, err)
+	// 10. Removed redundant commands, aliases, and duplicate flags must fail.
+	removedInvocations := [][]string{
+		{"status", "--json"},
+		{"read", "bw://GitHub/password"},
+		{"get", "GitHub"},
+		{"item", "search", "GitHub"},
+		{"item", "password", "GitHub"},
+		{"item", "field", "GitHub", "password"},
+		{"item", "totp", "GitHub"},
+		{"item", "ls"},
+		{"i", "list"},
+		{"folders", "list"},
+		{"folder", "ls"},
+		{"gen"},
+		{"generate", "--raw"},
+		{"item", "get", "GitHub", "-f", "password", "--raw"},
+		{"login", "--method", "password"},
+		{"unlock", "--method", "password"},
+		{"generate", "bogus"},
+		{"fido", "bogus"},
+		{"config", "bogus"},
 	}
-	out, _, err = setup.run("__complete", "read", "bw://GitHub/")
-	if err != nil || !strings.Contains(out, "bw://GitHub/password") || !strings.Contains(out, "bw://GitHub/fields.API_TOKEN") {
-		t.Fatalf("__complete read bw://GitHub/ = (%q, %v)", out, err)
+	for _, args := range removedInvocations {
+		if _, _, err := setup.run(args...); err == nil {
+			t.Errorf("expected removed invocation %v to fail, but it succeeded", args)
+		}
 	}
-	out, _, err = setup.run("__complete", "read", "bw://Work SSH Key/")
-	if err != nil || !strings.Contains(out, "bw://Work SSH Key/ssh.public_key") {
-		t.Fatalf("__complete read bw://Work SSH Key/ = (%q, %v)", out, err)
+
+	out, _, err = setup.run("item")
+	if err != nil {
+		t.Fatalf("item help returned error: %v", err)
+	}
+	if !strings.Contains(out, "Available Commands:") || !strings.Contains(out, "bitwarden-client item [command]") {
+		t.Fatalf("expected item help output, got:\n%s", out)
+	}
+	if strings.Contains(out, "bitwarden-client item [flags]") {
+		t.Fatalf("unexpected [flags] usage line in item help:\n%s", out)
 	}
 }

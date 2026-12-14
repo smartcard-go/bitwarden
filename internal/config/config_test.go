@@ -123,64 +123,65 @@ func TestClientAuthMethodPrecedence(t *testing.T) {
 		t.Fatalf("default AuthMethod = %q, want password", defCfg.AuthMethod)
 	}
 
-	// 2) Config file client.auth-method -> fido.
+	// 2) Config file client.auth-method -> fido (and legacy client.method ignored).
 	cfgPath := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n  fido-transport: hid\n  fido-device: hw-1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fileCfg, err := config.LoadClient(nil, cfgPath)
 	if err != nil {
 		t.Fatalf("LoadClient file: %v", err)
 	}
-	if fileCfg.AuthMethod != "fido" {
-		t.Fatalf("file AuthMethod = %q, want fido", fileCfg.AuthMethod)
+	if fileCfg.AuthMethod != "fido" || fileCfg.FidoTransport != "hid" || fileCfg.FidoDevice != "hw-1" {
+		t.Fatalf("file cfg = %+v, want auth=fido transport=hid device=hw-1", fileCfg)
 	}
 
-	// Config file alias client.method also supported.
-	aliasPath := filepath.Join(dir, "alias.yaml")
-	if err := os.WriteFile(aliasPath, []byte("client:\n  method: fido\n"), 0o600); err != nil {
+	legacyPath := filepath.Join(dir, "legacy.yaml")
+	if err := os.WriteFile(legacyPath, []byte("client:\n  method: fido\n  transport: nfc\n  device: legacy-dev\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	aliasCfg, err := config.LoadClient(nil, aliasPath)
+	legacyCfg, err := config.LoadClient(nil, legacyPath)
 	if err != nil {
-		t.Fatalf("LoadClient alias file: %v", err)
+		t.Fatalf("LoadClient legacy file: %v", err)
 	}
-	if aliasCfg.AuthMethod != "fido" {
-		t.Fatalf("alias file AuthMethod = %q, want fido", aliasCfg.AuthMethod)
+	if legacyCfg.AuthMethod != "password" || legacyCfg.FidoTransport != "auto" || legacyCfg.FidoDevice != "" {
+		t.Fatalf("legacy keys should be ignored, got %+v", legacyCfg)
 	}
 
-	// 3) Env var overrides config file.
+	// 3) Canonical env var overrides config file.
 	t.Setenv("BITWARDEN_METHOD", "password")
-	envCfg, err := config.LoadClient(nil, cfgPath)
-	if err != nil {
-		t.Fatalf("LoadClient env BITWARDEN_METHOD: %v", err)
-	}
-	if envCfg.AuthMethod != "password" {
-		t.Fatalf("BITWARDEN_METHOD AuthMethod = %q, want password", envCfg.AuthMethod)
+	envIgnored, err := config.LoadClient(nil, cfgPath)
+	if err != nil || envIgnored.AuthMethod != "fido" {
+		t.Fatalf("BITWARDEN_METHOD should be ignored, got (%q, %v)", envIgnored.AuthMethod, err)
 	}
 
-	t.Setenv("BITWARDEN_AUTH_METHOD", "fido")
+	t.Setenv("BITWARDEN_AUTH_METHOD", "password")
 	envAuthCfg, err := config.LoadClient(nil, cfgPath)
 	if err != nil {
 		t.Fatalf("LoadClient env BITWARDEN_AUTH_METHOD: %v", err)
 	}
-	if envAuthCfg.AuthMethod != "fido" {
-		t.Fatalf("BITWARDEN_AUTH_METHOD AuthMethod = %q, want fido", envAuthCfg.AuthMethod)
+	if envAuthCfg.AuthMethod != "password" {
+		t.Fatalf("BITWARDEN_AUTH_METHOD AuthMethod = %q, want password", envAuthCfg.AuthMethod)
 	}
 
-	// 4) Explicit --method flag overrides env and config file.
+	// 4) Explicit --auth-method flag overrides env and config file.
 	cmd := &cobra.Command{Use: "login"}
-	var method string
-	cmd.Flags().StringVarP(&method, "method", "m", "password", "")
-	if err := cmd.Flags().Set("method", "password"); err != nil {
+	var method, transport, device string
+	cmd.Flags().StringVarP(&method, "auth-method", "m", "password", "")
+	cmd.Flags().StringVar(&transport, "fido-transport", "auto", "")
+	cmd.Flags().StringVar(&device, "fido-device", "", "")
+	if err := cmd.Flags().Set("auth-method", "fido"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Flags().Set("fido-transport", "nfc"); err != nil {
 		t.Fatal(err)
 	}
 	flagCfg, err := config.LoadClient(cmd, cfgPath)
 	if err != nil {
 		t.Fatalf("LoadClient flag: %v", err)
 	}
-	if flagCfg.AuthMethod != "password" {
-		t.Fatalf("flag AuthMethod = %q, want password", flagCfg.AuthMethod)
+	if flagCfg.AuthMethod != "fido" || flagCfg.FidoTransport != "nfc" {
+		t.Fatalf("flag cfg = %+v, want auth-method=fido fido-transport=nfc", flagCfg)
 	}
 }
 
@@ -188,29 +189,29 @@ func TestClientOutputFormatPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "empty-xdg"))
 
-	// 1) Default -> text, JSON=false.
+	// 1) Default -> text.
 	defCfg, err := config.LoadClient(nil, "")
 	if err != nil {
 		t.Fatalf("LoadClient default: %v", err)
 	}
-	if defCfg.Output != "text" || defCfg.JSON {
-		t.Fatalf("default output = (%q, JSON=%v), want (text, false)", defCfg.Output, defCfg.JSON)
+	if defCfg.Output != "text" {
+		t.Fatalf("default output = %q, want text", defCfg.Output)
 	}
 
-	// 2) client.output: yaml and yml alias.
+	// 2) client.output: yaml.
 	yamlCfgPath := filepath.Join(dir, "yaml.yaml")
-	if err := os.WriteFile(yamlCfgPath, []byte("client:\n  output: YML\n  json: true\n"), 0o600); err != nil {
+	if err := os.WriteFile(yamlCfgPath, []byte("client:\n  output: yaml\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	yamlCfg, err := config.LoadClient(nil, yamlCfgPath)
 	if err != nil {
 		t.Fatalf("LoadClient yaml file: %v", err)
 	}
-	if yamlCfg.Output != "yaml" || yamlCfg.JSON {
-		t.Fatalf("yaml config output = (%q, JSON=%v), want (yaml, false)", yamlCfg.Output, yamlCfg.JSON)
+	if yamlCfg.Output != "yaml" {
+		t.Fatalf("yaml config output = %q, want yaml", yamlCfg.Output)
 	}
 
-	// 3) Legacy client.json: true without client.output -> json.
+	// 3) Legacy client.json: true is ignored -> text.
 	legacyJSONPath := filepath.Join(dir, "legacy-json.yaml")
 	if err := os.WriteFile(legacyJSONPath, []byte("client:\n  json: true\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -219,50 +220,46 @@ func TestClientOutputFormatPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadClient legacy json: %v", err)
 	}
-	if legacyCfg.Output != "json" || !legacyCfg.JSON {
-		t.Fatalf("legacy json output = (%q, JSON=%v), want (json, true)", legacyCfg.Output, legacyCfg.JSON)
+	if legacyCfg.Output != "text" {
+		t.Fatalf("legacy json output = %q, want text", legacyCfg.Output)
 	}
 
 	// 4) Env var overrides config file.
-	t.Setenv("BITWARDEN_OUTPUT", "yaml")
-	envCfg, err := config.LoadClient(nil, legacyJSONPath)
+	t.Setenv("BITWARDEN_OUTPUT", "json")
+	envCfg, err := config.LoadClient(nil, yamlCfgPath)
 	if err != nil {
 		t.Fatalf("LoadClient BITWARDEN_OUTPUT: %v", err)
 	}
-	if envCfg.Output != "yaml" || envCfg.JSON {
-		t.Fatalf("env output = (%q, JSON=%v), want (yaml, false)", envCfg.Output, envCfg.JSON)
+	if envCfg.Output != "json" {
+		t.Fatalf("env output = %q, want json", envCfg.Output)
 	}
 
-	// 5) --json flag sets output=json, JSON=true even when BITWARDEN_OUTPUT=yaml.
+	// 5) --output flag overrides env and config.
 	newCmd := func() *cobra.Command {
 		c := &cobra.Command{Use: "test"}
 		var out string
-		var jsonFlag bool
 		c.Flags().StringVarP(&out, "output", "o", "text", "")
-		c.Flags().BoolVar(&jsonFlag, "json", false, "")
 		return c
 	}
-	cmdJSON := newCmd()
-	if err := cmdJSON.Flags().Set("json", "true"); err != nil {
+	cmdYAML := newCmd()
+	if err := cmdYAML.Flags().Set("output", "yaml"); err != nil {
 		t.Fatal(err)
 	}
-	flagJSONCfg, err := config.LoadClient(cmdJSON, yamlCfgPath)
+	flagCfg, err := config.LoadClient(cmdYAML, yamlCfgPath)
 	if err != nil {
-		t.Fatalf("LoadClient --json: %v", err)
+		t.Fatalf("LoadClient --output yaml: %v", err)
 	}
-	if flagJSONCfg.Output != "json" || !flagJSONCfg.JSON {
-		t.Fatalf("--json flag output = (%q, JSON=%v), want (json, true)", flagJSONCfg.Output, flagJSONCfg.JSON)
-	}
-
-	// 6) Conflicting --json and --output yaml must fail.
-	cmdConflict := newCmd()
-	_ = cmdConflict.Flags().Set("json", "true")
-	_ = cmdConflict.Flags().Set("output", "yaml")
-	if _, err := config.LoadClient(cmdConflict, ""); err == nil {
-		t.Fatal("expected error for conflicting --json and --output yaml flags")
+	if flagCfg.Output != "yaml" {
+		t.Fatalf("--output flag = %q, want yaml", flagCfg.Output)
 	}
 
-	// 7) Invalid output format must fail.
+	// 6) Removed "yml" alias and unknown formats must fail.
+	cmdYML := newCmd()
+	_ = cmdYML.Flags().Set("output", "yml")
+	if _, err := config.LoadClient(cmdYML, ""); err == nil {
+		t.Fatal("expected error for removed yml alias")
+	}
+
 	cmdBad := newCmd()
 	_ = cmdBad.Flags().Set("output", "xml")
 	if _, err := config.LoadClient(cmdBad, ""); err == nil {

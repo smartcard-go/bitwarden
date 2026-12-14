@@ -68,9 +68,6 @@ func newRootCmd() *cobra.Command {
 		Short:         "Hardened Bitwarden vault daemon communicating over Connect-RPC v2 Unix domain sockets",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runServe(cmd, f)
-		},
 	}
 
 	pf := root.PersistentFlags()
@@ -103,6 +100,10 @@ func newRootCmd() *cobra.Command {
 	cfgCmd := &cobra.Command{
 		Use:   "config",
 		Short: "inspect resolved server configuration",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
 	}
 	cfgCmd.AddCommand(&cobra.Command{
 		Use:   "show",
@@ -157,6 +158,12 @@ func newRootCmd() *cobra.Command {
 	}
 
 	root.AddCommand(serveCmd, cfgCmd, versionCmd)
+	root.SetUsageTemplate(strings.Replace(
+		root.UsageTemplate(),
+		"{{if .Runnable}}",
+		"{{if and .Runnable (not .HasAvailableSubCommands)}}",
+		1,
+	))
 	cobrax.ApplyNoFileCompletions(root)
 	return root
 }

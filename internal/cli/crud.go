@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -10,28 +11,46 @@ import (
 	"github.com/smartcard-go/clikit/clierr"
 	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/smartcard-go/clikit/sheet"
+	"github.com/smartcard-go/clikit/termio"
 	"github.com/spf13/cobra"
 	"golang.org/x/crypto/ssh"
 
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
-	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
 	"github.com/smartcard-go/daemonkit/memsec"
 )
 
+func (a *App) resolvePasswordInput(val, prompt string) (string, error) {
+	if val != "-" {
+		return val, nil
+	}
+	if a.In != nil && !termio.IsTerminalReader(a.In) {
+		raw, err := io.ReadAll(a.In)
+		if err != nil {
+			return "", err
+		}
+		trimmed := strings.TrimRight(string(raw), "\r\n")
+		if trimmed != "" {
+			return trimmed, nil
+		}
+	}
+	pwBytes, err := a.Prompter.Secret("BITWARDEN_ITEM_PASSWORD", prompt)
+	if err != nil {
+		return "", err
+	}
+	defer memsec.WipeBytes(pwBytes)
+	return string(pwBytes), nil
+}
+
 func (a *App) itemCreateCmd() *cobra.Command {
 	var (
-		typ        string
-		folder     string
-		favorite   bool
-		notes      string
-		username   string
-		password   string
-		genPass    bool
-		passphrase bool
-		length     int
-		words      int
-		uris       []string
-		totp       string
+		typ      string
+		folder   string
+		favorite bool
+		notes    string
+		username string
+		password string
+		uris     []string
+		totp     string
 
 		cardholder string
 		brand      string
@@ -59,30 +78,10 @@ func (a *App) itemCreateCmd() *cobra.Command {
 			if ct == bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED {
 				ct = bitwardenv1.CipherType_CIPHER_TYPE_LOGIN
 			}
-			if cmd.Flags().Changed("password") && genPass {
-				return clierr.Usage("cannot combine --password and --generate")
-			}
 
-			resolvedPass := password
-			if password == "-" {
-				pwBytes, perr := a.Prompter.Secret("BITWARDEN_ITEM_PASSWORD", "Item password: ")
-				if perr != nil {
-					return perr
-				}
-				resolvedPass = string(pwBytes)
-				memsec.WipeBytes(pwBytes)
-			} else if genPass {
-				var gerr error
-				if passphrase {
-					resolvedPass, gerr = bwcrypto.GeneratePassphrase(bwcrypto.PassphraseGenOptions{Words: words, Separator: "-"})
-				} else {
-					opts := bwcrypto.DefaultPasswordGenOptions()
-					opts.Length = length
-					resolvedPass, gerr = bwcrypto.GeneratePassword(opts)
-				}
-				if gerr != nil {
-					return clierr.Usage("%v", gerr)
-				}
+			resolvedPass, err := a.resolvePasswordInput(password, "Item password: ")
+			if err != nil {
+				return err
 			}
 
 			customFields, err := parseCustomFieldSpecs(fields, hiddenFields)
@@ -152,11 +151,7 @@ func (a *App) itemCreateCmd() *cobra.Command {
 	f.BoolVar(&favorite, "favorite", false, "mark item as favorite")
 	f.StringVar(&notes, "notes", "", "item notes")
 	f.StringVar(&username, "username", "", "login or identity username")
-	f.StringVar(&password, "password", "", "login password (use '-' to prompt securely)")
-	f.BoolVar(&genPass, "generate", false, "generate a cryptographically random password")
-	f.BoolVar(&passphrase, "passphrase", false, "generate a Diceware passphrase when --generate is set")
-	f.IntVar(&length, "length", 24, "generated password length")
-	f.IntVar(&words, "words", 5, "generated passphrase word count")
+	f.StringVar(&password, "password", "", "login password (use '-' to read piped stdin or prompt)")
 	f.StringArrayVar(&uris, "uri", nil, "login URI (repeatable)")
 	f.StringVar(&totp, "totp", "", "TOTP secret or otpauth:// URI")
 	f.StringVar(&cardholder, "cardholder", "", "cardholder name")
@@ -180,18 +175,14 @@ func (a *App) itemCreateCmd() *cobra.Command {
 
 func (a *App) itemEditCmd() *cobra.Command {
 	var (
-		name       string
-		folder     string
-		favorite   bool
-		notes      string
-		username   string
-		password   string
-		genPass    bool
-		passphrase bool
-		length     int
-		words      int
-		uris       []string
-		totp       string
+		name     string
+		folder   string
+		favorite bool
+		notes    string
+		username string
+		password string
+		uris     []string
+		totp     string
 
 		fields       []string
 		hiddenFields []string
@@ -204,9 +195,6 @@ func (a *App) itemEditCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f := cmd.Flags()
-			if f.Changed("password") && genPass {
-				return clierr.Usage("cannot combine --password and --generate")
-			}
 
 			getResp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.GetItemResponse, error) {
 				_, vc := a.clients()
@@ -234,7 +222,7 @@ func (a *App) itemEditCmd() *cobra.Command {
 				it.Notes = notes
 			}
 
-			if f.Changed("username") || f.Changed("password") || genPass || f.Changed("totp") || f.Changed("uri") {
+			if f.Changed("username") || f.Changed("password") || f.Changed("totp") || f.Changed("uri") {
 				if it.Login == nil {
 					it.Login = &bitwardenv1.LoginData{}
 				}
@@ -242,28 +230,11 @@ func (a *App) itemEditCmd() *cobra.Command {
 					it.Login.Username = username
 				}
 				if f.Changed("password") {
-					if password == "-" {
-						pwBytes, perr := a.Prompter.Secret("BITWARDEN_ITEM_PASSWORD", "New password: ")
-						if perr != nil {
-							return perr
-						}
-						it.Login.Password = string(pwBytes)
-						memsec.WipeBytes(pwBytes)
-					} else {
-						it.Login.Password = password
+					resolvedPass, perr := a.resolvePasswordInput(password, "New password: ")
+					if perr != nil {
+						return perr
 					}
-				} else if genPass {
-					var gerr error
-					if passphrase {
-						it.Login.Password, gerr = bwcrypto.GeneratePassphrase(bwcrypto.PassphraseGenOptions{Words: words, Separator: "-"})
-					} else {
-						opts := bwcrypto.DefaultPasswordGenOptions()
-						opts.Length = length
-						it.Login.Password, gerr = bwcrypto.GeneratePassword(opts)
-					}
-					if gerr != nil {
-						return clierr.Usage("%v", gerr)
-					}
+					it.Login.Password = resolvedPass
 				}
 				if f.Changed("totp") {
 					it.Login.Totp = totp
@@ -330,11 +301,7 @@ func (a *App) itemEditCmd() *cobra.Command {
 	f.BoolVar(&favorite, "favorite", false, "set favorite status")
 	f.StringVar(&notes, "notes", "", "updated notes")
 	f.StringVar(&username, "username", "", "updated login username")
-	f.StringVar(&password, "password", "", "updated login password (use '-' to prompt securely)")
-	f.BoolVar(&genPass, "generate", false, "replace login password with a generated password")
-	f.BoolVar(&passphrase, "passphrase", false, "generate a Diceware passphrase when --generate is set")
-	f.IntVar(&length, "length", 24, "generated password length")
-	f.IntVar(&words, "words", 5, "generated passphrase word count")
+	f.StringVar(&password, "password", "", "updated login password (use '-' to read piped stdin or prompt)")
 	f.StringArrayVar(&uris, "uri", nil, "replace login URIs (repeatable)")
 	f.StringVar(&totp, "totp", "", "updated TOTP secret or otpauth:// URI")
 	f.StringArrayVar(&fields, "field", nil, "set custom text field KEY=VALUE (repeatable)")
@@ -354,10 +321,9 @@ func (a *App) itemDeleteCmd() *cobra.Command {
 		force     bool
 	)
 	cmd := &cobra.Command{
-		Use:     "delete ID_OR_NAME",
-		Aliases: []string{"rm"},
-		Short:   "delete a vault item (moves to trash unless --permanent)",
-		Args:    cobra.ExactArgs(1),
+		Use:   "delete ID_OR_NAME",
+		Short: "delete a vault item (moves to trash unless --permanent)",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if permanent {
 				if err := a.Prompter.Confirm(force, fmt.Sprintf("Permanently delete item %q? This cannot be undone.", args[0])); err != nil {
@@ -424,10 +390,9 @@ func (a *App) folderCreateCmd() *cobra.Command {
 func (a *App) folderDeleteCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
-		Use:     "delete ID_OR_NAME",
-		Aliases: []string{"rm"},
-		Short:   "permanently delete a vault folder",
-		Args:    cobra.ExactArgs(1),
+		Use:   "delete ID_OR_NAME",
+		Short: "permanently delete a vault folder",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.Prompter.Confirm(force, fmt.Sprintf("Delete folder %q? Items inside become unassigned.", args[0])); err != nil {
 				return err

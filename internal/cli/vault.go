@@ -126,9 +126,9 @@ type identityDetailJSON struct {
 }
 
 type sshKeyDetailJSON struct {
-	PrivateKey     string `json:"private_key,omitempty" yaml:"private_key,omitempty"`
-	PublicKey      string `json:"public_key,omitempty" yaml:"public_key,omitempty"`
-	KeyFingerprint string `json:"key_fingerprint,omitempty" yaml:"key_fingerprint,omitempty"`
+	PrivateKey  string `json:"private_key,omitempty" yaml:"private_key,omitempty"`
+	PublicKey   string `json:"public_key,omitempty" yaml:"public_key,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty" yaml:"fingerprint,omitempty"`
 }
 
 type customFieldJSON struct {
@@ -144,85 +144,47 @@ type fieldResultJSON struct {
 	RemainingSeconds int32  `json:"remaining_seconds,omitempty" yaml:"remaining_seconds,omitempty"`
 }
 
-type totpJSON struct {
-	Code             string `json:"code" yaml:"code"`
-	Period           int32  `json:"period" yaml:"period"`
-	RemainingSeconds int32  `json:"remaining_seconds" yaml:"remaining_seconds"`
-}
-
 func (a *App) itemCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "item",
-		Aliases: []string{"i"},
-		Short:   "list, search, create, edit, delete, and read decrypted vault items",
+		Use:   "item",
+		Short: "list, read, create, edit, and delete decrypted vault items",
+		Args:  cobra.NoArgs,
 	}
 	cmd.AddCommand(
 		a.itemListCmd(),
-		a.itemSearchCmd(),
 		a.itemGetCmd(),
 		a.itemCreateCmd(),
 		a.itemEditCmd(),
 		a.itemDeleteCmd(),
-		a.itemFieldCmd(),
-		a.itemFieldShortcutCmd("password", "print only the password for an item", "pw", "pass"),
-		a.itemFieldShortcutCmd("username", "print only the username for an item", "user"),
-		a.itemTOTPCmd(),
 	)
 	return cmd
 }
 
 func (a *App) itemListCmd() *cobra.Command {
 	var (
+		search   string
 		folder   string
 		typ      string
 		favorite bool
 	)
 	cmd := &cobra.Command{
-		Use:     "list",
-		Aliases: []string{"ls"},
-		Short:   "list vault items",
-		Args:    cobra.NoArgs,
+		Use:   "list",
+		Short: "list or filter vault items",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ct, err := parseCipherType(typ)
 			if err != nil {
 				return err
 			}
 			return a.runListItems(cmd, &bitwardenv1.ListItemsRequest{
+				Search:       search,
 				FolderId:     folder,
 				Type:         ct,
 				FavoriteOnly: favorite,
 			})
 		},
 	}
-	cmd.Flags().StringVar(&folder, "folder", "", "filter by folder ID or name")
-	cmd.Flags().StringVar(&typ, "type", "", "filter by type: login, note, card, identity, ssh")
-	cmd.Flags().BoolVar(&favorite, "favorite", false, "only show favorite items")
-	return cmd
-}
-
-func (a *App) itemSearchCmd() *cobra.Command {
-	var (
-		folder   string
-		typ      string
-		favorite bool
-	)
-	cmd := &cobra.Command{
-		Use:   "search QUERY",
-		Short: "search vault items by name, username, or URI",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ct, err := parseCipherType(typ)
-			if err != nil {
-				return err
-			}
-			return a.runListItems(cmd, &bitwardenv1.ListItemsRequest{
-				Search:       args[0],
-				FolderId:     folder,
-				Type:         ct,
-				FavoriteOnly: favorite,
-			})
-		},
-	}
+	cmd.Flags().StringVarP(&search, "search", "s", "", "filter by name, username, or URI")
 	cmd.Flags().StringVar(&folder, "folder", "", "filter by folder ID or name")
 	cmd.Flags().StringVar(&typ, "type", "", "filter by type: login, note, card, identity, ssh")
 	cmd.Flags().BoolVar(&favorite, "favorite", false, "only show favorite items")
@@ -268,29 +230,19 @@ func (a *App) runListItems(cmd *cobra.Command, req *bitwardenv1.ListItemsRequest
 	return s.Flush()
 }
 
-func (a *App) topLevelGetCmd() *cobra.Command {
-	return a.buildGetCmd("get", "decrypt and display one vault item (shorthand for \"item get\")")
-}
-
 func (a *App) itemGetCmd() *cobra.Command {
-	return a.buildGetCmd("get", "decrypt and display one vault item (or a specific field)")
-}
-
-func (a *App) buildGetCmd(use, short string) *cobra.Command {
 	var (
 		field        string
-		raw          bool
 		copyClip     bool
 		showPassword bool
 	)
 	cmd := &cobra.Command{
-		Use:     use + " ID_OR_NAME",
-		Aliases: []string{"show"},
-		Short:   short,
-		Args:    cobra.ExactArgs(1),
+		Use:   "get ID_OR_NAME",
+		Short: "decrypt and display a vault item or a single field (--field)",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if field != "" {
-				return a.runGetItemField(cmd, args[0], field, raw, copyClip)
+				return a.runGetItemField(cmd, args[0], field, copyClip)
 			}
 			if copyClip {
 				return clierr.Usage("--copy requires --field (for example: -f password)")
@@ -306,8 +258,7 @@ func (a *App) buildGetCmd(use, short string) *cobra.Command {
 			return a.renderItemDetail(resp.Item, showPassword)
 		},
 	}
-	cmd.Flags().StringVarP(&field, "field", "f", "", "extract a single field selector (password, username, totp, uri, card.number, identity.email, ssh.public_key, fields.<name>, ...)")
-	cmd.Flags().BoolVar(&raw, "raw", false, "print bare field value without trailing newline when piped")
+	cmd.Flags().StringVarP(&field, "field", "f", "", "extract one field (password, username, totp, uri, card.number, identity.email, ssh.public_key, fields.<name>, ...)")
 	cmd.Flags().BoolVarP(&copyClip, "copy", "c", false, "copy extracted --field value to clipboard (auto-clears after --copy-ttl)")
 	cmd.Flags().BoolVar(&showPassword, "show-password", false, "reveal masked secrets in table output")
 	return cmd
@@ -375,9 +326,9 @@ func (a *App) renderItemDetail(it *bitwardenv1.ItemDetail, showPassword bool) er
 		}
 		if it.SshKey != nil {
 			out.SshKey = &sshKeyDetailJSON{
-				PrivateKey:     it.SshKey.PrivateKey,
-				PublicKey:      it.SshKey.PublicKey,
-				KeyFingerprint: it.SshKey.KeyFingerprint,
+				PrivateKey:  it.SshKey.PrivateKey,
+				PublicKey:   it.SshKey.PublicKey,
+				Fingerprint: it.SshKey.KeyFingerprint,
 			}
 		}
 		for _, f := range it.Fields {
@@ -503,26 +454,7 @@ func (a *App) renderItemDetail(it *bitwardenv1.ItemDetail, showPassword bool) er
 	return s.Flush()
 }
 
-func (a *App) itemFieldCmd() *cobra.Command {
-	var (
-		raw      bool
-		copyClip bool
-	)
-	cmd := &cobra.Command{
-		Use:     "field ID_OR_NAME FIELD",
-		Aliases: []string{"f"},
-		Short:   "decrypt and print a single item field selector",
-		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.runGetItemField(cmd, args[0], args[1], raw, copyClip)
-		},
-	}
-	cmd.Flags().BoolVar(&raw, "raw", false, "print bare field value without trailing newline when piped")
-	cmd.Flags().BoolVarP(&copyClip, "copy", "c", false, "copy field value to clipboard (auto-clears after --copy-ttl)")
-	return cmd
-}
-
-func (a *App) runGetItemField(cmd *cobra.Command, query, field string, raw, copyClip bool) error {
+func (a *App) runGetItemField(cmd *cobra.Command, query, field string, copyClip bool) error {
 	resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.GetItemFieldResponse, error) {
 		_, vc := a.clients()
 		return vc.GetItemField(ctx, &bitwardenv1.GetItemFieldRequest{
@@ -544,93 +476,7 @@ func (a *App) runGetItemField(cmd *cobra.Command, query, field string, raw, copy
 			RemainingSeconds: resp.TotpRemainingSeconds,
 		})
 	}
-	if raw {
-		return a.printRaw(resp.Value)
-	}
-	_, err = fmt.Fprintln(a.Out, resp.Value)
-	return err
-}
-
-func (a *App) itemFieldShortcutCmd(field, short string, aliases ...string) *cobra.Command {
-	var (
-		raw      bool
-		copyClip bool
-	)
-	cmd := &cobra.Command{
-		Use:     field + " ID_OR_NAME",
-		Aliases: aliases,
-		Short:   short,
-		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.GetItemFieldResponse, error) {
-				_, vc := a.clients()
-				return vc.GetItemField(ctx, &bitwardenv1.GetItemFieldRequest{
-					Query: args[0],
-					Field: field,
-				})
-			})
-			if err != nil {
-				return err
-			}
-			if copyClip {
-				return a.copySecret(cmd.Context(), fmt.Sprintf("%s (%s)", args[0], field), resp.Value)
-			}
-			if a.isStructuredOutput() {
-				return a.WriteOutput(map[string]string{field: resp.Value})
-			}
-			if raw {
-				return a.printRaw(resp.Value)
-			}
-			_, err = fmt.Fprintln(a.Out, resp.Value)
-			return err
-		},
-	}
-	cmd.Flags().BoolVar(&raw, "raw", false, "print bare value without trailing newline when piped")
-	cmd.Flags().BoolVarP(&copyClip, "copy", "c", false, "copy value to clipboard (auto-clears after --copy-ttl)")
-	return cmd
-}
-
-func (a *App) itemTOTPCmd() *cobra.Command {
-	var (
-		raw      bool
-		copyClip bool
-	)
-	cmd := &cobra.Command{
-		Use:     "totp ID_OR_NAME",
-		Aliases: []string{"otp"},
-		Short:   "generate the current TOTP code for an item",
-		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.GetItemFieldResponse, error) {
-				_, vc := a.clients()
-				return vc.GetItemField(ctx, &bitwardenv1.GetItemFieldRequest{
-					Query: args[0],
-					Field: "totp",
-				})
-			})
-			if err != nil {
-				return err
-			}
-			if copyClip {
-				return a.copySecret(cmd.Context(), fmt.Sprintf("%s (TOTP)", args[0]), resp.Value)
-			}
-			if a.isStructuredOutput() {
-				return a.WriteOutput(totpJSON{
-					Code:             resp.Value,
-					Period:           resp.TotpPeriod,
-					RemainingSeconds: resp.TotpRemainingSeconds,
-				})
-			}
-			if raw {
-				return a.printRaw(resp.Value)
-			}
-			_, err = fmt.Fprintf(a.Out, "%s (%ds remaining)\n", resp.Value, resp.TotpRemainingSeconds)
-			return err
-		},
-	}
-	cmd.Flags().BoolVar(&raw, "raw", false, "print bare TOTP code without TTL or trailing newline when piped")
-	cmd.Flags().BoolVarP(&copyClip, "copy", "c", false, "copy TOTP code to clipboard (auto-clears after --copy-ttl)")
-	return cmd
+	return a.printRaw(resp.Value)
 }
 
 type folderJSON struct {
@@ -640,15 +486,14 @@ type folderJSON struct {
 
 func (a *App) folderCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "folder",
-		Aliases: []string{"folders"},
-		Short:   "inspect, create, and delete vault folders",
+		Use:   "folder",
+		Short: "list, create, and delete vault folders",
+		Args:  cobra.NoArgs,
 	}
 	listCmd := &cobra.Command{
-		Use:     "list",
-		Aliases: []string{"ls"},
-		Short:   "list decrypted vault folders",
-		Args:    cobra.NoArgs,
+		Use:   "list",
+		Short: "list decrypted vault folders",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			resp, err := withAutoUnlock(a, cmd.Context(), func(ctx context.Context) (*bitwardenv1.ListFoldersResponse, error) {
 				_, vc := a.clients()
@@ -686,13 +531,13 @@ func parseCipherType(s string) (bitwardenv1.CipherType, error) {
 		return bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, nil
 	case "login":
 		return bitwardenv1.CipherType_CIPHER_TYPE_LOGIN, nil
-	case "note", "securenote", "secure-note":
+	case "note":
 		return bitwardenv1.CipherType_CIPHER_TYPE_SECURE_NOTE, nil
 	case "card":
 		return bitwardenv1.CipherType_CIPHER_TYPE_CARD, nil
 	case "identity":
 		return bitwardenv1.CipherType_CIPHER_TYPE_IDENTITY, nil
-	case "ssh", "sshkey", "ssh-key", "ssh_key":
+	case "ssh":
 		return bitwardenv1.CipherType_CIPHER_TYPE_SSH_KEY, nil
 	default:
 		return bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, clierr.Usage("unknown item type %q (want login, note, card, identity, or ssh)", s)

@@ -46,15 +46,16 @@ type App struct {
 	Version string
 	Commit  string
 
-	ConfigFile string
-	Socket     string
-	LogLevel   string
-	LogFormat  string
-	Output     string
-	JSON       bool
-	Timeout    time.Duration
-	CopyTTL    time.Duration
-	AutoUnlock bool
+	ConfigFile    string
+	Socket        string
+	LogLevel      string
+	LogFormat     string
+	Output        string
+	FidoTransport string
+	FidoDevice    string
+	Timeout       time.Duration
+	CopyTTL       time.Duration
+	AutoUnlock    bool
 
 	Config config.ClientConfig
 	Logger *slog.Logger
@@ -130,6 +131,9 @@ func (a *App) rootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.HasSubCommands() {
+				return nil
+			}
 			return a.initConfig(cmd)
 		},
 	}
@@ -143,7 +147,8 @@ func (a *App) rootCmd() *cobra.Command {
 	pf.StringVar(&a.LogLevel, "log-level", "warn", "client log level: debug, info, warn, error")
 	pf.StringVar(&a.LogFormat, "log-format", "text", "client log format: text or json")
 	pf.StringVarP(&a.Output, "output", "o", "text", "output format: text, json, or yaml")
-	pf.BoolVar(&a.JSON, "json", false, "output structured JSON (shorthand for --output json)")
+	pf.StringVar(&a.FidoTransport, "fido-transport", "auto", "FIDO2 transport: auto, hid, or nfc")
+	pf.StringVar(&a.FidoDevice, "fido-device", "", "FIDO2 authenticator index, path, serial, or name")
 	pf.DurationVar(&a.Timeout, "timeout", 30*time.Second, "RPC timeout for unary requests")
 	pf.DurationVar(&a.CopyTTL, "copy-ttl", 30*time.Second, "clipboard auto-clear delay for --copy (0 disables)")
 	pf.BoolVar(&a.AutoUnlock, "auto-unlock", false, "automatically prompt to unlock the vault if locked")
@@ -155,8 +160,6 @@ func (a *App) rootCmd() *cobra.Command {
 		a.lockCmd(),
 		a.logoutCmd(),
 		a.syncCmd(),
-		a.topLevelGetCmd(),
-		a.readCmd(),
 		a.runCmd(),
 		a.generateCmd(),
 		a.gitCredentialCmd(),
@@ -171,8 +174,33 @@ func (a *App) rootCmd() *cobra.Command {
 
 	a.wireCompletions(root)
 	attachExamples(root)
+	enforceSubcommandGroups(root)
+	root.SetUsageTemplate(strings.Replace(
+		root.UsageTemplate(),
+		"{{if .Runnable}}",
+		"{{if and .Runnable (not .HasAvailableSubCommands)}}",
+		1,
+	))
 	cobrax.ApplyNoFileCompletions(root)
 	return root
+}
+
+func enforceSubcommandGroups(root *cobra.Command) {
+	var walk func(*cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c.HasSubCommands() && !c.Runnable() {
+			c.Args = cobra.NoArgs
+			c.RunE = func(cmd *cobra.Command, _ []string) error {
+				return cmd.Help()
+			}
+		}
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	for _, sub := range root.Commands() {
+		walk(sub)
+	}
 }
 
 func (a *App) initConfig(cmd *cobra.Command) error {
@@ -312,6 +340,10 @@ func (a *App) defaultAskLine(prompt string) (string, error) {
 
 func (a *App) printRaw(val string) error {
 	if a.IsTerminal != nil && a.IsTerminal(a.Out) {
+		if strings.HasSuffix(val, "\n") {
+			_, err := io.WriteString(a.Out, val)
+			return err
+		}
 		_, err := fmt.Fprintln(a.Out, val)
 		return err
 	}

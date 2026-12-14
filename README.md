@@ -61,35 +61,35 @@ Authenticate and work with your vault:
 ./bin/bitwarden-client login --email alice@example.com
 
 # Passwordless FIDO2 PRF login (USB HID or NFC via smartcard-go/ctap)
-./bin/bitwarden-client login --method fido
+./bin/bitwarden-client login --auth-method fido
 
-# Read items, fields, shortcuts, and bw:// URIs (table, -o json, -o yaml, --copy, --auto-unlock)
-./bin/bitwarden-client item ls --type login
-./bin/bitwarden-client get "GitHub" -o yaml
-./bin/bitwarden-client read "bw://GitHub/password" --raw
-./bin/bitwarden-client item pw "GitHub" --copy        # auto-clears after --copy-ttl (default 30s)
-./bin/bitwarden-client item totp "GitHub"
+# List, search, and read items or single fields (text, -o json, -o yaml, --copy, --auto-unlock)
+./bin/bitwarden-client item list --type login
+./bin/bitwarden-client item list --search github -o yaml
+./bin/bitwarden-client item get "GitHub" -f password
+./bin/bitwarden-client item get "GitHub" -f password --copy   # auto-clears after --copy-ttl (default 30s)
+./bin/bitwarden-client item get "GitHub" -f totp
 
 # Inject secrets into child processes (with automatic [REDACTED] stdout/stderr masking)
 DATABASE_URL="bw://Prod DB/password" ./bin/bitwarden-client run --env-file .env.bw -- ./my-app
 
-# Manage items and folders cleanly
+# Generate secrets locally and manage items/folders cleanly
 ./bin/bitwarden-client folder create Production
-./bin/bitwarden-client item create "Prod DB" --folder Production --username pgadmin --generate
-./bin/bitwarden-client item edit "Prod DB" --generate
-./bin/bitwarden-client gen --passphrase -w 6 --capitalize -c
+./bin/bitwarden-client generate password | ./bin/bitwarden-client item create "Prod DB" --folder Production --username pgadmin --password -
+./bin/bitwarden-client item create "Deploy Key" --type ssh --private-key-file ~/.ssh/id_ed25519
+./bin/bitwarden-client generate passphrase --words 6 --capitalize --copy
 
 # Read-only Git HTTPS credential helper & OpenSSH agent integration
 git config --global credential.helper 'bitwarden-client git-credential'
 export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/bitwarden-server/ssh-agent.sock"
 ssh-add -L
 
-# Enable live item/field & bw:// shell completion (bash, zsh, or fish)
+# Enable live item/field shell completion (bash, zsh, or fish)
 source <(./bin/bitwarden-client completion zsh)
 
-# Lock, unlock offline (password or FIDO2 PRF), and purge
+# Lock, unlock offline (auto-uses active login method), and purge
 ./bin/bitwarden-client lock
-./bin/bitwarden-client unlock --method fido
+./bin/bitwarden-client unlock
 ./bin/bitwarden-client logout
 ```
 

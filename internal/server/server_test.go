@@ -553,7 +553,7 @@ func TestEndToEndPassword2FAVaultAndUDS(t *testing.T) {
 	}
 
 	// Custom field & TOTP generation.
-	rec, err := vc.GetItemField(t.Context(), &bitwardenv1.GetItemFieldRequest{Query: "GitHub", Field: "recovery"})
+	rec, err := vc.GetItemField(t.Context(), &bitwardenv1.GetItemFieldRequest{Query: "GitHub", Field: "fields.recovery"})
 	if err != nil || rec.Value != "backup-code-42" {
 		t.Fatalf("custom field = (%+v, %v)", rec, err)
 	}

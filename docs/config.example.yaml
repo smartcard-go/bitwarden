@@ -21,9 +21,8 @@ server:
 client:
   auth-method: password # password or fido
   # email: user@example.com
-  transport: auto # auto, hid, or nfc
+  fido-transport: auto # auto, hid, or nfc
   timeout: 30s
   copy-ttl: 30s # auto-clear clipboard after --copy (0s disables)
   auto-unlock: false # prompt to unlock automatically when vault is locked
   output: text # text, json, or yaml
-  json: false # shorthand for output: json

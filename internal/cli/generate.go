@@ -13,6 +13,21 @@ type generateOutputJSON struct {
 }
 
 func (a *App) generateCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "generate",
+		Short: "generate cryptographically random passwords or Diceware passphrases locally",
+		Long: "Generates strong random passwords or Diceware passphrases locally using crypto/rand " +
+			"(does not require an active bitwarden-server connection).",
+		Args: cobra.NoArgs,
+	}
+	cmd.AddCommand(
+		a.generatePasswordCmd(),
+		a.generatePassphraseCmd(),
+	)
+	return cmd
+}
+
+func (a *App) generatePasswordCmd() *cobra.Command {
 	var (
 		length         int
 		noUpper        bool
@@ -20,73 +35,25 @@ func (a *App) generateCmd() *cobra.Command {
 		noDigits       bool
 		noSymbols      bool
 		avoidAmbiguous bool
-
-		passphrase    bool
-		words         int
-		separator     string
-		capitalize    bool
-		includeNumber bool
-
-		raw      bool
-		copyClip bool
+		copyClip       bool
 	)
-
 	cmd := &cobra.Command{
-		Use:     "generate",
-		Aliases: []string{"gen"},
-		Short:   "generate a cryptographically random password or Diceware passphrase locally",
-		Long: "Generates strong random passwords or Diceware passphrases locally using crypto/rand " +
-			"(does not require an active bitwarden-server connection).",
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			// Load client config if present so copy-ttl and -o/--output honor defaults,
-			// but don't fail if server socket/config doesn't exist.
-			return a.initConfig(cmd)
-		},
-		Args: cobra.NoArgs,
+		Use:   "password",
+		Short: "generate a random character password",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			var (
-				val  string
-				mode string
-				err  error
-			)
-			if passphrase {
-				mode = "passphrase"
-				val, err = bwcrypto.GeneratePassphrase(bwcrypto.PassphraseGenOptions{
-					Words:        words,
-					Separator:    separator,
-					Capitalize:   capitalize,
-					IncludeDigit: includeNumber,
-				})
-			} else {
-				mode = "password"
-				val, err = bwcrypto.GeneratePassword(bwcrypto.PasswordGenOptions{
-					Length:         length,
-					Upper:          !noUpper,
-					Lower:          !noLower,
-					Digits:         !noDigits,
-					Symbols:        !noSymbols,
-					AvoidAmbiguous: avoidAmbiguous,
-				})
-			}
+			val, err := bwcrypto.GeneratePassword(bwcrypto.PasswordGenOptions{
+				Length:         length,
+				Upper:          !noUpper,
+				Lower:          !noLower,
+				Digits:         !noDigits,
+				Symbols:        !noSymbols,
+				AvoidAmbiguous: avoidAmbiguous,
+			})
 			if err != nil {
 				return clierr.Usage("%v", err)
 			}
-
-			if copyClip {
-				return a.copySecret(cmd.Context(), "generated "+mode, val)
-			}
-			if a.isStructuredOutput() {
-				return a.WriteOutput(generateOutputJSON{
-					Value:  val,
-					Mode:   mode,
-					Length: len(val),
-				})
-			}
-			if raw {
-				return a.printRaw(val)
-			}
-			_, err = a.Out.Write([]byte(val + "\n"))
-			return err
+			return a.emitGenerated(cmd, "generated password", "password", val, copyClip)
 		},
 	}
 
@@ -97,12 +64,55 @@ func (a *App) generateCmd() *cobra.Command {
 	f.BoolVar(&noDigits, "no-digits", false, "exclude digits")
 	f.BoolVar(&noSymbols, "no-symbols", false, "exclude symbol characters")
 	f.BoolVar(&avoidAmbiguous, "avoid-ambiguous", false, "exclude ambiguous characters (Il1O0)")
-	f.BoolVarP(&passphrase, "passphrase", "p", false, "generate a multi-word Diceware passphrase instead of characters")
-	f.IntVarP(&words, "words", "w", 5, "number of words in generated passphrase")
-	f.StringVar(&separator, "separator", "-", "word separator for passphrases")
-	f.BoolVar(&capitalize, "capitalize", false, "capitalize each passphrase word")
-	f.BoolVar(&includeNumber, "include-number", false, "append a random digit to one passphrase word")
-	f.BoolVar(&raw, "raw", false, "print bare generated value without trailing newline when piped")
-	f.BoolVarP(&copyClip, "copy", "c", false, "copy generated secret to clipboard (auto-clears after --copy-ttl)")
+	f.BoolVarP(&copyClip, "copy", "c", false, "copy generated password to clipboard (auto-clears after --copy-ttl)")
 	return cmd
+}
+
+func (a *App) generatePassphraseCmd() *cobra.Command {
+	var (
+		words         int
+		separator     string
+		capitalize    bool
+		includeNumber bool
+		copyClip      bool
+	)
+	cmd := &cobra.Command{
+		Use:   "passphrase",
+		Short: "generate a random Diceware passphrase",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			val, err := bwcrypto.GeneratePassphrase(bwcrypto.PassphraseGenOptions{
+				Words:        words,
+				Separator:    separator,
+				Capitalize:   capitalize,
+				IncludeDigit: includeNumber,
+			})
+			if err != nil {
+				return clierr.Usage("%v", err)
+			}
+			return a.emitGenerated(cmd, "generated passphrase", "passphrase", val, copyClip)
+		},
+	}
+
+	f := cmd.Flags()
+	f.IntVarP(&words, "words", "w", 5, "number of words in generated passphrase")
+	f.StringVar(&separator, "separator", "-", "word separator")
+	f.BoolVar(&capitalize, "capitalize", false, "capitalize each word")
+	f.BoolVar(&includeNumber, "include-number", false, "append a random digit to one word")
+	f.BoolVarP(&copyClip, "copy", "c", false, "copy generated passphrase to clipboard (auto-clears after --copy-ttl)")
+	return cmd
+}
+
+func (a *App) emitGenerated(cmd *cobra.Command, label, mode, val string, copyClip bool) error {
+	if copyClip {
+		return a.copySecret(cmd.Context(), label, val)
+	}
+	if a.isStructuredOutput() {
+		return a.WriteOutput(generateOutputJSON{
+			Value:  val,
+			Mode:   mode,
+			Length: len(val),
+		})
+	}
+	return a.printRaw(val)
 }

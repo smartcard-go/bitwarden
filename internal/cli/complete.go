@@ -116,22 +116,9 @@ func (a *App) completeFieldFlag() cobrax.CompletionFunc {
 	})
 }
 
-func (a *App) completeItemFieldArgs() cobrax.CompletionFunc {
-	return cobrax.CompleteDynamic(cobrax.DefaultCompletionTimeout, func(ctx context.Context, cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		switch len(args) {
-		case 0:
-			return a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, false)(cmd, args, toComplete)
-		case 1:
-			return a.completeFields(ctx, cmd, args[0], toComplete)
-		default:
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-	})
-}
-
 var defaultFieldCandidates = []string{
 	"password\tLogin password",
-	"username\tLogin or identity username",
+	"username\tLogin username",
 	"totp\tLive TOTP code",
 	"totp_secret\tRaw TOTP seed",
 	"uri\tPrimary login URI",
@@ -150,65 +137,6 @@ var defaultFieldCandidates = []string{
 	"ssh.fingerprint\tSSH key fingerprint",
 	"id\tItem UUID",
 	"name\tItem name",
-}
-
-func (a *App) completeSecretRef() cobrax.CompletionFunc {
-	return cobrax.CompleteDynamic(cobrax.DefaultCompletionTimeout, func(ctx context.Context, cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		if len(args) > 0 || !a.ensureCompletionConfig(cmd) {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-
-		rest := toComplete
-		if strings.HasPrefix(rest, "bw://") {
-			rest = strings.TrimPrefix(rest, "bw://")
-		} else if toComplete == "" || strings.HasPrefix("bw://", toComplete) {
-			// Still fall through to suggest bw://<item>/ directly.
-			rest = ""
-		}
-
-		if idx := strings.LastIndex(rest, "/"); idx > 0 {
-			itemQuery := rest[:idx]
-			fieldPrefix := rest[idx+1:]
-			rawFields, _ := a.completeFields(ctx, cmd, itemQuery, fieldPrefix)
-			out := make([]string, 0, len(rawFields))
-			for _, f := range rawFields {
-				name, desc, hasDesc := strings.Cut(f, "\t")
-				val := "bw://" + itemQuery + "/" + name
-				if hasDesc {
-					out = append(out, val+"\t"+desc)
-				} else {
-					out = append(out, val)
-				}
-			}
-			return out, cobra.ShellCompDirectiveNoFileComp
-		}
-
-		_, vc := a.clients()
-		resp, err := vc.ListItems(ctx, &bitwardenv1.ListItemsRequest{})
-		if err != nil {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-		nameCounts := make(map[string]int, len(resp.Items))
-		for _, it := range resp.Items {
-			if name := strings.TrimSpace(it.Name); name != "" {
-				nameCounts[strings.ToLower(name)]++
-			}
-		}
-
-		needle := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(rest, "/")))
-		var out []string
-		for _, it := range resp.Items {
-			name := strings.TrimSpace(it.Name)
-			target := name
-			if target == "" || nameCounts[strings.ToLower(target)] > 1 {
-				target = it.Id
-			}
-			if needle == "" || strings.Contains(strings.ToLower(target), needle) || strings.Contains(strings.ToLower(name), needle) {
-				out = append(out, fmt.Sprintf("bw://%s/\t%s", target, formatItemCompletionDesc(it)))
-			}
-		}
-		return out, cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
-	})
 }
 
 func (a *App) completeFields(ctx context.Context, cmd *cobra.Command, itemQuery, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -332,7 +260,6 @@ func itemFieldCandidates(it *bitwardenv1.ItemDetail) []string {
 		if fname == "" {
 			continue
 		}
-		add(fname, "Custom field")
 		add("fields."+fname, "Custom field")
 	}
 	add("id", "Item UUID")

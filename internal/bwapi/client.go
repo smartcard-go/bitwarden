@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,13 +22,27 @@ const (
 	defaultClientVer  = "2026.12.0"
 )
 
+var defaultCurvePreferences = []tls.CurveID{
+	tls.X25519MLKEM768,
+	tls.SecP256r1MLKEM768,
+	tls.SecP384r1MLKEM1024,
+	tls.MLKEM1024,
+	tls.CurveP384,
+	tls.CurveP521,
+	tls.X25519,
+	tls.CurveP256,
+}
+
 var defaultHTTPTransport = newDefaultHTTPTransport()
 
 func newDefaultHTTPTransport() http.RoundTripper {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return &http.Transport{
-			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+			TLSClientConfig: &tls.Config{
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: slices.Clone(defaultCurvePreferences),
+			},
 		}
 	}
 	cloned := base.Clone()
@@ -36,9 +51,10 @@ func newDefaultHTTPTransport() http.RoundTripper {
 	} else {
 		cloned.TLSClientConfig = &tls.Config{}
 	}
-	if cloned.TLSClientConfig.MinVersion < tls.VersionTLS12 {
-		cloned.TLSClientConfig.MinVersion = tls.VersionTLS12
+	if cloned.TLSClientConfig.MinVersion < tls.VersionTLS13 {
+		cloned.TLSClientConfig.MinVersion = tls.VersionTLS13
 	}
+	cloned.TLSClientConfig.CurvePreferences = slices.Clone(defaultCurvePreferences)
 	return cloned
 }
 
@@ -71,7 +87,7 @@ func WithUserAgent(ua string) ClientOption {
 	}
 }
 
-// NewClient constructs a Client bound to endpoints with TLS 1.2+ enforced.
+// NewClient constructs a Client bound to endpoints with TLS 1.3 and PQC key exchange enabled.
 func NewClient(endpoints Endpoints, opts ...ClientOption) *Client {
 	c := &Client{
 		httpClient: &http.Client{

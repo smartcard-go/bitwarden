@@ -14,7 +14,7 @@ Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic *
    - `http.Server.ConnContext` inspects `*net.UnixConn` via `SO_PEERCRED` (Linux) / `LOCAL_PEERCRED` + `LOCAL_PEERPID` (macOS).
    - Connect-RPC v2 `ServerInterceptor` verifies caller UID (and optional `--allow-exe` executable allowlist) on every unary and streaming RPC, emitting structured `slog` audit logs, alongside direct `buf.build/go/protovalidate` request validation.
 2. **Memory, Transport & Process Hardening (`smartcard-go/daemonkit/memsec`)**:
-   - `bitwarden-server` disables core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS), and enforces TLS 1.2+ on outbound Bitwarden HTTPS requests.
+   - `bitwarden-server` disables core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS), and enforces TLS 1.3 with post-quantum key exchange enabled (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `MLKEM1024`) on outbound Bitwarden HTTPS requests.
    - Long-lived keys and tokens are sealed in `memguard.Enclave`s; ephemeral buffers are cleared immediately with `clear()`.
    - Supports Go 1.27 `GOEXPERIMENT=runtimesecret` (`runtime/secret.Do`) via the `goexperiment.runtimesecret` build tag.
    - Zero secrets are persisted to disk (`$XDG_STATE_HOME/bitwarden/device_id` stores only a non-secret device UUID).

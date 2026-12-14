@@ -2,13 +2,16 @@ package bwapi
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"testing"
 )
 
-func TestNewClientEnforcesTLS12(t *testing.T) {
+func TestNewClientEnforcesTLS13WithPQC(t *testing.T) {
 	ep, err := ResolveEndpoints("", "us")
 	if err != nil {
 		t.Fatal(err)
@@ -21,8 +24,120 @@ func TestNewClientEnforcesTLS12(t *testing.T) {
 	if tr == http.DefaultTransport {
 		t.Fatal("client transport must clone http.DefaultTransport instead of reusing it directly")
 	}
-	if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
-		t.Fatalf("expected TLS MinVersion >= TLS 1.2 (%d), got %+v", tls.VersionTLS12, tr.TLSClientConfig)
+	if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion != tls.VersionTLS13 {
+		t.Fatalf("expected TLS MinVersion == TLS 1.3 (%d), got %+v", tls.VersionTLS13, tr.TLSClientConfig)
+	}
+	for _, wantCurve := range []tls.CurveID{
+		tls.X25519MLKEM768,
+		tls.SecP256r1MLKEM768,
+		tls.SecP384r1MLKEM1024,
+		tls.MLKEM1024,
+	} {
+		if !slices.Contains(tr.TLSClientConfig.CurvePreferences, wantCurve) {
+			t.Fatalf("CurvePreferences = %v, missing PQC algorithm %v", tr.TLSClientConfig.CurvePreferences, wantCurve)
+		}
+	}
+}
+
+func TestClientTLS13PQCHandshake(t *testing.T) {
+	cases := []struct {
+		name      string
+		serverTLS func() *tls.Config
+		wantErr   bool
+		wantCurve tls.CurveID
+	}{
+		{
+			name: "rejects_tls12",
+			serverTLS: func() *tls.Config {
+				return &tls.Config{MaxVersion: tls.VersionTLS12}
+			},
+			wantErr: true,
+		},
+		{
+			name: "negotiates_x25519_mlkem768",
+			serverTLS: func() *tls.Config {
+				return &tls.Config{MinVersion: tls.VersionTLS13}
+			},
+			wantCurve: tls.X25519MLKEM768,
+		},
+		{
+			name: "negotiates_secp384r1_mlkem1024",
+			serverTLS: func() *tls.Config {
+				return &tls.Config{
+					MinVersion:       tls.VersionTLS13,
+					CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+				}
+			},
+			wantCurve: tls.SecP384r1MLKEM1024,
+		},
+		{
+			name: "negotiates_mlkem1024",
+			serverTLS: func() *tls.Config {
+				return &tls.Config{
+					MinVersion:       tls.VersionTLS13,
+					CurvePreferences: []tls.CurveID{tls.MLKEM1024},
+				}
+			},
+			wantCurve: tls.MLKEM1024,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu       sync.Mutex
+				gotState tls.ConnectionState
+			)
+			hs := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.TLS != nil {
+					mu.Lock()
+					gotState = *r.TLS
+					mu.Unlock()
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`"2026-12-14T12:00:00Z"`))
+			}))
+			hs.TLS = tc.serverTLS()
+			hs.StartTLS()
+			defer hs.Close()
+
+			ep, err := ResolveEndpoints(hs.URL, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			baseClient := NewClient(ep)
+			tr := baseClient.httpClient.Transport.(*http.Transport).Clone()
+			tr.TLSClientConfig = tr.TLSClientConfig.Clone()
+			pool := x509.NewCertPool()
+			pool.AddCert(hs.Certificate())
+			tr.TLSClientConfig.RootCAs = pool
+
+			client := NewClient(ep, WithHTTPClient(&http.Client{Transport: tr}))
+			got, err := client.RevisionDate(t.Context(), "tok-tls")
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected TLS 1.2 handshake rejection, got success (%q)", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("RevisionDate error: %v", err)
+			}
+			if got != "2026-12-14T12:00:00Z" {
+				t.Fatalf("RevisionDate = %q", got)
+			}
+
+			mu.Lock()
+			st := gotState
+			mu.Unlock()
+			if st.Version != tls.VersionTLS13 {
+				t.Fatalf("negotiated TLS version = %#x, want TLS 1.3 (%#x)", st.Version, tls.VersionTLS13)
+			}
+			if st.CurveID != tc.wantCurve {
+				t.Fatalf("negotiated CurveID = %v, want %v", st.CurveID, tc.wantCurve)
+			}
+		})
 	}
 }
 

@@ -269,3 +269,103 @@ func TestClientOutputFormatPrecedence(t *testing.T) {
 		t.Fatal("expected error for invalid --output xml")
 	}
 }
+
+func TestNewServerAndClientOptionsPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "empty-xdg"))
+
+	// 1) Defaults.
+	defSrv, err := config.LoadServer(nil, "")
+	if err != nil {
+		t.Fatalf("LoadServer defaults: %v", err)
+	}
+	if defSrv.SSHAgentSocket != "" {
+		t.Fatalf("default SSHAgentSocket = %q, want empty", defSrv.SSHAgentSocket)
+	}
+	defCli, err := config.LoadClient(nil, "")
+	if err != nil {
+		t.Fatalf("LoadClient defaults: %v", err)
+	}
+	if defCli.AutoUnlock || defCli.CopyTTL != 30*time.Second {
+		t.Fatalf("default client = (AutoUnlock=%v, CopyTTL=%v), want (false, 30s)", defCli.AutoUnlock, defCli.CopyTTL)
+	}
+
+	// 2) Config file values.
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte(`
+server:
+  ssh-agent-socket: /tmp/file-agent.sock
+client:
+  auto-unlock: true
+  copy-ttl: 45s
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileSrv, err := config.LoadServer(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer file: %v", err)
+	}
+	if fileSrv.SSHAgentSocket != "/tmp/file-agent.sock" {
+		t.Fatalf("file SSHAgentSocket = %q, want /tmp/file-agent.sock", fileSrv.SSHAgentSocket)
+	}
+	fileCli, err := config.LoadClient(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient file: %v", err)
+	}
+	if !fileCli.AutoUnlock || fileCli.CopyTTL != 45*time.Second {
+		t.Fatalf("file client = (AutoUnlock=%v, CopyTTL=%v), want (true, 45s)", fileCli.AutoUnlock, fileCli.CopyTTL)
+	}
+
+	// 3) Environment overrides config file.
+	t.Setenv("BITWARDEN_SSH_AGENT_SOCKET", "/tmp/env-agent.sock")
+	t.Setenv("BITWARDEN_AUTO_UNLOCK", "false")
+	t.Setenv("BITWARDEN_COPY_TTL", "1m")
+	envSrv, err := config.LoadServer(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer env: %v", err)
+	}
+	if envSrv.SSHAgentSocket != "/tmp/env-agent.sock" {
+		t.Fatalf("env SSHAgentSocket = %q, want /tmp/env-agent.sock", envSrv.SSHAgentSocket)
+	}
+	envCli, err := config.LoadClient(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient env: %v", err)
+	}
+	if envCli.AutoUnlock || envCli.CopyTTL != time.Minute {
+		t.Fatalf("env client = (AutoUnlock=%v, CopyTTL=%v), want (false, 1m)", envCli.AutoUnlock, envCli.CopyTTL)
+	}
+
+	// 4) Flags override environment and config file.
+	srvCmd := &cobra.Command{Use: "srv"}
+	var srvSock string
+	srvCmd.Flags().StringVar(&srvSock, "ssh-agent-socket", "", "")
+	if err := srvCmd.Flags().Set("ssh-agent-socket", "/tmp/flag-agent.sock"); err != nil {
+		t.Fatal(err)
+	}
+	flagSrv, err := config.LoadServer(srvCmd, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer flag: %v", err)
+	}
+	if flagSrv.SSHAgentSocket != "/tmp/flag-agent.sock" {
+		t.Fatalf("flag SSHAgentSocket = %q, want /tmp/flag-agent.sock", flagSrv.SSHAgentSocket)
+	}
+
+	cliCmd := &cobra.Command{Use: "cli"}
+	var autoUnlock bool
+	var copyTTL time.Duration
+	cliCmd.Flags().BoolVar(&autoUnlock, "auto-unlock", false, "")
+	cliCmd.Flags().DurationVar(&copyTTL, "copy-ttl", 30*time.Second, "")
+	if err := cliCmd.Flags().Set("auto-unlock", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cliCmd.Flags().Set("copy-ttl", "0"); err != nil {
+		t.Fatal(err)
+	}
+	flagCli, err := config.LoadClient(cliCmd, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient flag: %v", err)
+	}
+	if !flagCli.AutoUnlock || flagCli.CopyTTL != 0 {
+		t.Fatalf("flag client = (AutoUnlock=%v, CopyTTL=%v), want (true, 0)", flagCli.AutoUnlock, flagCli.CopyTTL)
+	}
+}

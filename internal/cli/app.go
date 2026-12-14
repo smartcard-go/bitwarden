@@ -7,11 +7,14 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -38,6 +41,7 @@ type App struct {
 	IsTerminal    func(io.Writer) bool
 	AskLine       func(prompt string) (string, error)
 	DialTransport func(cfg config.ClientConfig) connect.Transport
+	Clipboard     Clipboard
 
 	Version string
 	Commit  string
@@ -49,6 +53,8 @@ type App struct {
 	Output     string
 	JSON       bool
 	Timeout    time.Duration
+	CopyTTL    time.Duration
+	AutoUnlock bool
 
 	Config config.ClientConfig
 	Logger *slog.Logger
@@ -88,7 +94,16 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	return cobrax.Execute(ctx, a.rootCmd(), args, a.Err)
 }
 
+type exitCodeError struct {
+	code int
+}
+
+func (e *exitCodeError) Error() string { return "" }
+
 func classifyError(err error) (int, bool) {
+	if ece, ok := errors.AsType[*exitCodeError](err); ok {
+		return ece.code, true
+	}
 	switch connect.CodeOf(err) {
 	case connect.CodeUnauthenticated, connect.CodePermissionDenied:
 		return clierr.ExitAuth, true
@@ -111,7 +126,7 @@ func (a *App) rootCmd() *cobra.Command {
 		Use:   "bitwarden-client",
 		Short: "Bitwarden vault CLI communicating with bitwarden-server over Connect-RPC v2",
 		Long: "bitwarden-client is a pure-Go CLI for bitwarden-server supporting master password, " +
-			"2FA (TOTP/Email/WebAuthn), and passwordless FIDO2 PRF authentication over Unix domain sockets.",
+			"2FA (TOTP/Email/WebAuthn), passwordless FIDO2 PRF authentication, secret injection, and SSH keys over Unix domain sockets.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -130,6 +145,8 @@ func (a *App) rootCmd() *cobra.Command {
 	pf.StringVarP(&a.Output, "output", "o", "text", "output format: text, json, or yaml")
 	pf.BoolVar(&a.JSON, "json", false, "output structured JSON (shorthand for --output json)")
 	pf.DurationVar(&a.Timeout, "timeout", 30*time.Second, "RPC timeout for unary requests")
+	pf.DurationVar(&a.CopyTTL, "copy-ttl", 30*time.Second, "clipboard auto-clear delay for --copy (0 disables)")
+	pf.BoolVar(&a.AutoUnlock, "auto-unlock", false, "automatically prompt to unlock the vault if locked")
 
 	root.AddCommand(
 		a.statusCmd(),
@@ -138,11 +155,18 @@ func (a *App) rootCmd() *cobra.Command {
 		a.lockCmd(),
 		a.logoutCmd(),
 		a.syncCmd(),
+		a.topLevelGetCmd(),
+		a.readCmd(),
+		a.runCmd(),
+		a.generateCmd(),
+		a.gitCredentialCmd(),
+		a.doctorCmd(),
 		a.itemCmd(),
 		a.folderCmd(),
 		a.fidoCmd(),
 		a.configCmd(),
 		a.versionCmd(),
+		a.clearClipboardCmd(),
 	)
 
 	a.wireCompletions(root)
@@ -185,6 +209,61 @@ func (a *App) rpcContext(parent context.Context) (context.Context, context.Cance
 		return context.WithTimeout(parent, a.Config.Timeout)
 	}
 	return context.WithCancel(parent)
+}
+
+func (a *App) wrapRPCError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[clierr.Explained](err); ok {
+		return err
+	}
+	if _, ok := errors.AsType[*net.OpError](err); ok || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+		return clierr.Explain(
+			fmt.Sprintf("cannot connect to bitwarden-server at %s — start it with: bitwarden-server serve", a.Config.Socket),
+			err,
+		)
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeFailedPrecondition:
+		if strings.Contains(strings.ToLower(err.Error()), "locked") {
+			return clierr.Explain(
+				`vault is locked — run "bitwarden-client unlock" (or pass --auto-unlock)`,
+				err,
+			)
+		}
+	case connect.CodeUnauthenticated:
+		return clierr.Explain(
+			`not logged in — run "bitwarden-client login"`,
+			err,
+		)
+	}
+	return err
+}
+
+func withAutoUnlock[T any](a *App, parent context.Context, fn func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := a.rpcContext(parent)
+	res, err := fn(ctx)
+	cancel()
+	if err == nil {
+		return res, nil
+	}
+	if a.Config.AutoUnlock &&
+		connect.CodeOf(err) == connect.CodeFailedPrecondition &&
+		strings.Contains(strings.ToLower(err.Error()), "locked") {
+		if uerr := a.unlockQuiet(parent); uerr != nil {
+			var zero T
+			return zero, a.wrapRPCError(uerr)
+		}
+		ctx2, cancel2 := a.rpcContext(parent)
+		res, err = fn(ctx2)
+		cancel2()
+		if err == nil {
+			return res, nil
+		}
+	}
+	var zero T
+	return zero, a.wrapRPCError(err)
 }
 
 func (a *App) isStructuredOutput() bool {

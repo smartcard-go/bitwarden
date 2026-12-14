@@ -88,6 +88,7 @@ type ServerConfig struct {
 	StateDir          string
 	FidoTransport     string
 	FidoDevice        string
+	SSHAgentSocket    string
 }
 
 // ClientConfig holds resolved configuration for bitwarden-client.
@@ -100,6 +101,8 @@ type ClientConfig struct {
 	FidoTransport string
 	FidoDevice    string
 	Timeout       time.Duration
+	CopyTTL       time.Duration
+	AutoUnlock    bool
 	Output        string
 	JSON          bool
 }
@@ -165,6 +168,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		StateDir:          resolveString(v, cmd, "state-dir", "server.state-dir", "state-dir"),
 		FidoTransport:     resolveString(v, cmd, "fido-transport", "server.fido-transport", "fido-transport"),
 		FidoDevice:        resolveString(v, cmd, "fido-device", "server.fido-device", "fido-device"),
+		SSHAgentSocket:    resolveString(v, cmd, "ssh-agent-socket", "server.ssh-agent-socket", "ssh-agent-socket"),
 	}
 	return cfg, nil
 }
@@ -181,6 +185,8 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 		"log-format":  "text",
 		"transport":   "auto",
 		"timeout":     "30s",
+		"copy-ttl":    "30s",
+		"auto-unlock": false,
 		"output":      "text",
 	}
 	v, used, err := clikitcfg.Load(cmd, clikitcfg.Options{
@@ -213,6 +219,8 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 		FidoTransport: resolveString(v, cmd, "transport", "client.transport", "client.fido-transport", "transport"),
 		FidoDevice:    resolveString(v, cmd, "device", "client.device", "client.fido-device", "device"),
 		Timeout:       resolveDuration(v, cmd, "timeout", 30*time.Second, "client.timeout", "timeout"),
+		CopyTTL:       resolveDuration(v, cmd, "copy-ttl", 30*time.Second, "client.copy-ttl", "copy-ttl"),
+		AutoUnlock:    resolveBool(v, cmd, "auto-unlock", "client.auto-unlock", "auto-unlock"),
 		Output:        output,
 		JSON:          output == "json",
 	}

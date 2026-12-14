@@ -31,6 +31,7 @@ enum CipherType {
   CIPHER_TYPE_SECURE_NOTE = 2;
   CIPHER_TYPE_CARD = 3;
   CIPHER_TYPE_IDENTITY = 4;
+  CIPHER_TYPE_SSH_KEY = 5;
 }
 
 message PeerInfo {
@@ -75,6 +76,7 @@ message ItemSummary {
   bool has_totp = 8;
   string organization_id = 9;
   string revision_date = 10;
+  string folder_name = 11;
 }
 
 message LoginUri {
@@ -119,6 +121,12 @@ message IdentityData {
   string license_number = 18;
 }
 
+message SshKeyData {
+  string private_key = 1;
+  string public_key = 2;
+  string key_fingerprint = 3;
+}
+
 message CustomField {
   string name = 1;
   string value = 2;
@@ -138,6 +146,8 @@ message ItemDetail {
   IdentityData identity = 10;
   repeated CustomField fields = 11;
   string revision_date = 12;
+  SshKeyData ssh_key = 13;
+  string folder_name = 14;
 }
 
 message Folder {

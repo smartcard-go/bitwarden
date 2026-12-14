@@ -50,7 +50,7 @@ func (a *App) statusCmd() *cobra.Command {
 
 			resp, err := auth.Status(ctx, &bitwardenv1.StatusRequest{})
 			if err != nil {
-				return err
+				return a.wrapRPCError(err)
 			}
 			return a.renderStatus(resp.Status)
 		},
@@ -158,9 +158,9 @@ func (a *App) loginCmd() *cobra.Command {
 
 			switch strings.ToLower(strings.TrimSpace(method)) {
 			case "", "password":
-				return a.loginPassword(cmd.Context(), email, serverURL, region, device, transport)
+				return a.wrapRPCError(a.loginPassword(cmd.Context(), email, serverURL, region, device, transport))
 			case "fido", "fido-prf", "passkey":
-				return a.loginFidoPrf(cmd.Context(), device, transport, serverURL, region)
+				return a.wrapRPCError(a.loginFidoPrf(cmd.Context(), device, transport, serverURL, region))
 			default:
 				return clierr.Usage("unknown login method %q (want password or fido)", method)
 			}
@@ -314,6 +314,7 @@ func runFidoBidiStream[Req, Resp any](
 	wrapInput func(*bitwardenv1.FidoInput) *Req,
 	extract func(*Resp) (*bitwardenv1.FidoEvent, *bitwardenv1.AuthStatus, bool),
 	opName string,
+	render bool,
 ) error {
 	defer func() { _ = stream.Close() }()
 
@@ -333,6 +334,9 @@ func runFidoBidiStream[Req, Resp any](
 		ev, complete, done := extract(resp)
 		if done {
 			_ = stream.CloseSend()
+			if !render {
+				return nil
+			}
 			return a.renderStatus(complete)
 		}
 		if ev != nil {
@@ -384,6 +388,7 @@ func (a *App) loginFidoPrf(ctx context.Context, device, transport, serverURL, re
 			}
 		},
 		"FIDO login",
+		true,
 	)
 }
 
@@ -411,7 +416,7 @@ func (a *App) unlockCmd() *cobra.Command {
 				stResp, err := auth.Status(ctx, &bitwardenv1.StatusRequest{})
 				cancel()
 				if err != nil {
-					return err
+					return a.wrapRPCError(err)
 				}
 				if stResp.Status != nil && stResp.Status.AuthMethod == bitwardenv1.AuthMethod_AUTH_METHOD_FIDO_PRF {
 					method = "fido"
@@ -422,9 +427,9 @@ func (a *App) unlockCmd() *cobra.Command {
 
 			switch strings.ToLower(strings.TrimSpace(method)) {
 			case "password":
-				return a.unlockPassword(cmd.Context())
+				return a.wrapRPCError(a.unlockPassword(cmd.Context(), true))
 			case "fido", "fido-prf", "passkey":
-				return a.unlockFidoPrf(cmd.Context(), device, transport)
+				return a.wrapRPCError(a.unlockFidoPrf(cmd.Context(), device, transport, true))
 			default:
 				return clierr.Usage("unknown unlock method %q (want auto, password, or fido)", method)
 			}
@@ -437,7 +442,29 @@ func (a *App) unlockCmd() *cobra.Command {
 	return cmd
 }
 
-func (a *App) unlockPassword(parent context.Context) error {
+func (a *App) unlockQuiet(parent context.Context) error {
+	auth, _ := a.clients()
+	ctx, cancel := a.rpcContext(parent)
+	stResp, err := auth.Status(ctx, &bitwardenv1.StatusRequest{})
+	cancel()
+	if err != nil {
+		return err
+	}
+	if stResp.Status != nil && stResp.Status.State == bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+		return nil
+	}
+	if stResp.Status != nil && stResp.Status.State == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
+		return clierr.Explain(`not logged in — run "bitwarden-client login"`, errors.New("not logged in"))
+	}
+
+	_, _ = fmt.Fprintln(a.Err, "Vault is locked; unlocking...")
+	if stResp.Status != nil && stResp.Status.AuthMethod == bitwardenv1.AuthMethod_AUTH_METHOD_FIDO_PRF {
+		return a.unlockFidoPrf(parent, a.Config.FidoDevice, a.Config.FidoTransport, false)
+	}
+	return a.unlockPassword(parent, false)
+}
+
+func (a *App) unlockPassword(parent context.Context, render bool) error {
 	pw, err := a.Prompter.Secret("BITWARDEN_PASSWORD", "Master password: ")
 	if err != nil {
 		return err
@@ -455,10 +482,13 @@ func (a *App) unlockPassword(parent context.Context) error {
 	if err != nil {
 		return err
 	}
+	if !render {
+		return nil
+	}
 	return a.renderStatus(resp.Status)
 }
 
-func (a *App) unlockFidoPrf(ctx context.Context, device, transport string) error {
+func (a *App) unlockFidoPrf(ctx context.Context, device, transport string, render bool) error {
 	auth, _ := a.clients()
 	stream, err := auth.UnlockFidoPrf(ctx)
 	if err != nil {
@@ -491,6 +521,7 @@ func (a *App) unlockFidoPrf(ctx context.Context, device, transport string) error
 			}
 		},
 		"FIDO unlock",
+		render,
 	)
 }
 
@@ -545,7 +576,7 @@ func (a *App) lockCmd() *cobra.Command {
 
 			resp, err := auth.Lock(ctx, &bitwardenv1.LockRequest{})
 			if err != nil {
-				return err
+				return a.wrapRPCError(err)
 			}
 			return a.renderStatus(resp.Status)
 		},
@@ -564,7 +595,7 @@ func (a *App) logoutCmd() *cobra.Command {
 
 			resp, err := auth.Logout(ctx, &bitwardenv1.LogoutRequest{})
 			if err != nil {
-				return err
+				return a.wrapRPCError(err)
 			}
 			return a.renderStatus(resp.Status)
 		},
@@ -601,7 +632,7 @@ func (a *App) fidoCmd() *cobra.Command {
 
 			resp, err := auth.ListFidoDevices(ctx, &bitwardenv1.ListFidoDevicesRequest{Transport: transport})
 			if err != nil {
-				return err
+				return a.wrapRPCError(err)
 			}
 			if a.isStructuredOutput() {
 				out := make([]fidoDeviceJSON, 0, len(resp.Devices))

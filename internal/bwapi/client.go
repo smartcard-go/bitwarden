@@ -334,3 +334,72 @@ func (c *Client) Sync(ctx context.Context, accessToken string) (*SyncResponse, e
 		WithBearerToken(accessToken),
 	)
 }
+
+// CreateCipher creates a new encrypted cipher in Bitwarden.
+func (c *Client) CreateCipher(ctx context.Context, accessToken string, req *CipherRequest) (*CipherResponse, error) {
+	return c.DoJSON[CipherRequest, CipherResponse](
+		ctx,
+		http.MethodPost,
+		c.endpoints.API+"/ciphers",
+		req,
+		WithBearerToken(accessToken),
+	)
+}
+
+// UpdateCipher updates an existing encrypted cipher by ID.
+func (c *Client) UpdateCipher(ctx context.Context, accessToken, id string, req *CipherRequest) (*CipherResponse, error) {
+	return c.DoJSON[CipherRequest, CipherResponse](
+		ctx,
+		http.MethodPut,
+		c.endpoints.API+"/ciphers/"+url.PathEscape(id),
+		req,
+		WithBearerToken(accessToken),
+	)
+}
+
+// SoftDeleteCipher moves a cipher to the Bitwarden trash.
+func (c *Client) SoftDeleteCipher(ctx context.Context, accessToken, id string) error {
+	_, err := c.DoJSON[struct{}, struct{}](
+		ctx,
+		http.MethodPut,
+		c.endpoints.API+"/ciphers/"+url.PathEscape(id)+"/delete",
+		nil,
+		WithBearerToken(accessToken),
+	)
+	return err
+}
+
+// DeleteCipher permanently deletes a cipher from Bitwarden.
+func (c *Client) DeleteCipher(ctx context.Context, accessToken, id string) error {
+	_, err := c.DoJSON[struct{}, struct{}](
+		ctx,
+		http.MethodDelete,
+		c.endpoints.API+"/ciphers/"+url.PathEscape(id),
+		nil,
+		WithBearerToken(accessToken),
+	)
+	return err
+}
+
+// CreateFolder creates a new encrypted folder in Bitwarden.
+func (c *Client) CreateFolder(ctx context.Context, accessToken string, req *FolderRequest) (*FolderResponse, error) {
+	return c.DoJSON[FolderRequest, FolderResponse](
+		ctx,
+		http.MethodPost,
+		c.endpoints.API+"/folders",
+		req,
+		WithBearerToken(accessToken),
+	)
+}
+
+// DeleteFolder permanently deletes a folder from Bitwarden.
+func (c *Client) DeleteFolder(ctx context.Context, accessToken, id string) error {
+	_, err := c.DoJSON[struct{}, struct{}](
+		ctx,
+		http.MethodDelete,
+		c.endpoints.API+"/folders/"+url.PathEscape(id),
+		nil,
+		WithBearerToken(accessToken),
+	)
+	return err
+}

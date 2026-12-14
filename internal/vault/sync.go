@@ -2,9 +2,7 @@ package vault
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -18,55 +16,9 @@ import (
 // access token first if needed.
 func (v *Vault) Sync(ctx context.Context, force bool) error {
 	_ = force
-	v.mu.Lock()
-	if v.state == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
-		v.mu.Unlock()
-		return ErrLoggedOut
-	}
-	if v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED || v.userSymKey == nil {
-		v.mu.Unlock()
-		return ErrLocked
-	}
-	ep := v.endpoints
-	atSec := v.accessToken
-	rtSec := v.refreshToken
-	needRefresh := atSec == nil || (!v.tokenExpiry.IsZero() && !v.now().Before(v.tokenExpiry.Add(-30*time.Second)))
-	v.resetIdleTimerLocked()
-	v.mu.Unlock()
-
-	client := v.newAPIClient(ep)
-	refreshed := false
-	if needRefresh && rtSec != nil {
-		newAT, err := v.refreshAccessToken(ctx, client, rtSec)
-		if err != nil {
-			return err
-		}
-		atSec = newAT
-		refreshed = true
-	}
-
-	if atSec == nil {
-		return errors.New("vault: no access token available")
-	}
-	accessToken, err := atSec.OpenDo(func(b []byte) (string, error) { return string(b), nil })
-	if err != nil {
-		return err
-	}
-
-	syncResp, err := client.Sync(ctx, accessToken)
-	if err != nil {
-		if apiErr, ok := errors.AsType[*bwapi.APIError](err); ok && apiErr.StatusCode == http.StatusUnauthorized && !refreshed && rtSec != nil {
-			newAT, rerr := v.refreshAccessToken(ctx, client, rtSec)
-			if rerr != nil {
-				return rerr
-			}
-			accessToken, rerr = newAT.OpenDo(func(b []byte) (string, error) { return string(b), nil })
-			if rerr != nil {
-				return rerr
-			}
-			syncResp, err = client.Sync(ctx, accessToken)
-		}
-	}
+	syncResp, err := withAuthedAPI(v, ctx, func(ctx context.Context, client *bwapi.Client, accessToken string) (*bwapi.SyncResponse, error) {
+		return client.Sync(ctx, accessToken)
+	})
 	if err != nil {
 		return err
 	}

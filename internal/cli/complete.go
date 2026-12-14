@@ -145,8 +145,70 @@ var defaultFieldCandidates = []string{
 	"card.brand\tCard brand",
 	"identity.email\tIdentity email",
 	"identity.phone\tIdentity phone",
+	"ssh.public_key\tSSH public key",
+	"ssh.private_key\tSSH private key",
+	"ssh.fingerprint\tSSH key fingerprint",
 	"id\tItem UUID",
 	"name\tItem name",
+}
+
+func (a *App) completeSecretRef() cobrax.CompletionFunc {
+	return cobrax.CompleteDynamic(cobrax.DefaultCompletionTimeout, func(ctx context.Context, cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if len(args) > 0 || !a.ensureCompletionConfig(cmd) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+
+		rest := toComplete
+		if strings.HasPrefix(rest, "bw://") {
+			rest = strings.TrimPrefix(rest, "bw://")
+		} else if toComplete == "" || strings.HasPrefix("bw://", toComplete) {
+			// Still fall through to suggest bw://<item>/ directly.
+			rest = ""
+		}
+
+		if idx := strings.LastIndex(rest, "/"); idx > 0 {
+			itemQuery := rest[:idx]
+			fieldPrefix := rest[idx+1:]
+			rawFields, _ := a.completeFields(ctx, cmd, itemQuery, fieldPrefix)
+			out := make([]string, 0, len(rawFields))
+			for _, f := range rawFields {
+				name, desc, hasDesc := strings.Cut(f, "\t")
+				val := "bw://" + itemQuery + "/" + name
+				if hasDesc {
+					out = append(out, val+"\t"+desc)
+				} else {
+					out = append(out, val)
+				}
+			}
+			return out, cobra.ShellCompDirectiveNoFileComp
+		}
+
+		_, vc := a.clients()
+		resp, err := vc.ListItems(ctx, &bitwardenv1.ListItemsRequest{})
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		nameCounts := make(map[string]int, len(resp.Items))
+		for _, it := range resp.Items {
+			if name := strings.TrimSpace(it.Name); name != "" {
+				nameCounts[strings.ToLower(name)]++
+			}
+		}
+
+		needle := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(rest, "/")))
+		var out []string
+		for _, it := range resp.Items {
+			name := strings.TrimSpace(it.Name)
+			target := name
+			if target == "" || nameCounts[strings.ToLower(target)] > 1 {
+				target = it.Id
+			}
+			if needle == "" || strings.Contains(strings.ToLower(target), needle) || strings.Contains(strings.ToLower(name), needle) {
+				out = append(out, fmt.Sprintf("bw://%s/\t%s", target, formatItemCompletionDesc(it)))
+			}
+		}
+		return out, cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
+	})
 }
 
 func (a *App) completeFields(ctx context.Context, cmd *cobra.Command, itemQuery, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -251,6 +313,17 @@ func itemFieldCandidates(it *bitwardenv1.ItemDetail) []string {
 			}
 		}
 	}
+	if it.SshKey != nil {
+		if it.SshKey.PublicKey != "" {
+			add("ssh.public_key", "SSH public key")
+		}
+		if it.SshKey.KeyFingerprint != "" {
+			add("ssh.fingerprint", "SSH key fingerprint")
+		}
+		if it.SshKey.PrivateKey != "" {
+			add("ssh.private_key", "SSH private key")
+		}
+	}
 	if it.Notes != "" {
 		add("notes", "Item notes")
 	}
@@ -265,6 +338,9 @@ func itemFieldCandidates(it *bitwardenv1.ItemDetail) []string {
 	add("id", "Item UUID")
 	add("name", "Item name")
 	add("type", "Item type")
+	if it.FolderName != "" {
+		add("folder", "Folder name")
+	}
 	if it.FolderId != "" {
 		add("folder_id", "Folder UUID")
 	}

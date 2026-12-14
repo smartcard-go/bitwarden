@@ -86,16 +86,22 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 		}
 		defer userSym.Clear()
 
+		folderNames := make(map[string]string, len(rawFolders))
+		for _, f := range rawFolders {
+			if fname, derr := bwcrypto.DecryptString(f.Name, userSym); derr == nil {
+				folderNames[f.ID] = fname
+			}
+		}
+
 		// Resolve folder name -> folder ID if FolderQuery is provided.
 		targetFolderID := strings.TrimSpace(filter.FolderQuery)
 		if targetFolderID != "" {
-			for _, f := range rawFolders {
-				if f.ID == targetFolderID {
+			for id, fname := range folderNames {
+				if id == targetFolderID {
 					break
 				}
-				fname, derr := bwcrypto.DecryptString(f.Name, userSym)
-				if derr == nil && strings.EqualFold(fname, targetFolderID) {
-					targetFolderID = f.ID
+				if strings.EqualFold(fname, targetFolderID) {
+					targetFolderID = id
 					break
 				}
 			}
@@ -163,6 +169,7 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 				Name:           name,
 				Type:           ct,
 				FolderId:       c.FolderID,
+				FolderName:     folderNames[c.FolderID],
 				Username:       username,
 				Uris:           uris,
 				Favorite:       c.Favorite,
@@ -181,9 +188,48 @@ func (v *Vault) GetItem(query string) (*bitwardenv1.ItemDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	return v.WithSymKey(raw.OrganizationID, func(baseKey *bwcrypto.SymKey) (*bitwardenv1.ItemDetail, error) {
+	detail, err := v.WithSymKey(raw.OrganizationID, func(baseKey *bwcrypto.SymKey) (*bitwardenv1.ItemDetail, error) {
 		return decryptCipherDetail(raw, baseKey)
 	})
+	if err != nil {
+		return nil, err
+	}
+	if detail.FolderId != "" {
+		detail.FolderName = v.lookupFolderName(detail.FolderId)
+	}
+	return detail, nil
+}
+
+func (v *Vault) lookupFolderName(folderID string) string {
+	v.mu.RLock()
+	if v.userSymKey == nil || v.state != bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+		v.mu.RUnlock()
+		return ""
+	}
+	userSec := v.userSymKey
+	var encName string
+	for _, f := range v.rawFolders {
+		if f.ID == folderID {
+			encName = f.Name
+			break
+		}
+	}
+	v.mu.RUnlock()
+	if encName == "" {
+		return ""
+	}
+	name, err := userSec.OpenDo(func(plain []byte) (string, error) {
+		sym, err := bwcrypto.ParseSymKey(plain)
+		if err != nil {
+			return "", err
+		}
+		defer sym.Clear()
+		return bwcrypto.DecryptString(encName, sym)
+	})
+	if err != nil {
+		return ""
+	}
+	return name
 }
 
 // FieldValue holds a resolved item field (and TOTP timing metadata if applicable).
@@ -194,7 +240,8 @@ type FieldValue struct {
 }
 
 // GetItemField decrypts a single field (such as password, username, totp, uri,
-// uri.1, card.number, identity.email, notes, or fields.<name>) from the matching item.
+// uri.1, card.number, identity.email, ssh.public_key, notes, or fields.<name>)
+// from the matching item.
 func (v *Vault) GetItemField(query, field string) (*FieldValue, error) {
 	detail, err := v.GetItem(query)
 	if err != nil {
@@ -234,6 +281,12 @@ func extractItemField(detail *bitwardenv1.ItemDetail, field string, now time.Tim
 	}
 	if sub, ok := strings.CutPrefix(key, "identity."); ok {
 		if val := lookupIdentityField(detail.Identity, sub); val != "" {
+			return &FieldValue{Value: val}, nil
+		}
+		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
+	}
+	if sub, ok := strings.CutPrefix(key, "ssh."); ok {
+		if val := lookupSSHKeyField(detail.SshKey, sub); val != "" {
 			return &FieldValue{Value: val}, nil
 		}
 		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
@@ -332,6 +385,8 @@ func lookupUnprefixedField(detail *bitwardenv1.ItemDetail, key string) (string, 
 		return t, t != ""
 	case "folder_id":
 		return detail.FolderId, detail.FolderId != ""
+	case "folder", "folder_name":
+		return detail.FolderName, detail.FolderName != ""
 	case "organization_id":
 		return detail.OrganizationId, detail.OrganizationId != ""
 	case "revision_date":
@@ -373,6 +428,9 @@ func lookupUnprefixedField(detail *bitwardenv1.ItemDetail, key string) (string, 
 		return v, true
 	}
 	if v := lookupIdentityField(detail.Identity, key); v != "" {
+		return v, true
+	}
+	if v := lookupSSHKeyField(detail.SshKey, key); v != "" {
 		return v, true
 	}
 	return "", false
@@ -446,6 +504,22 @@ func lookupIdentityField(id *bitwardenv1.IdentityData, key string) string {
 	}
 }
 
+func lookupSSHKeyField(sk *bitwardenv1.SshKeyData, key string) string {
+	if sk == nil {
+		return ""
+	}
+	switch key {
+	case "private_key":
+		return sk.PrivateKey
+	case "public_key":
+		return sk.PublicKey
+	case "fingerprint", "key_fingerprint":
+		return sk.KeyFingerprint
+	default:
+		return ""
+	}
+}
+
 func generateTOTPField(seed string, now time.Time) (*FieldValue, error) {
 	code, period, rem, err := bwcrypto.GenerateTOTP(seed, now)
 	if err != nil {
@@ -498,6 +572,8 @@ func detailCipherTypeString(t bitwardenv1.CipherType) string {
 		return "card"
 	case bitwardenv1.CipherType_CIPHER_TYPE_IDENTITY:
 		return "identity"
+	case bitwardenv1.CipherType_CIPHER_TYPE_SSH_KEY:
+		return "ssh"
 	default:
 		return ""
 	}
@@ -763,6 +839,21 @@ func decryptCipherDetail(c bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bit
 			*p.dst = val
 		}
 		detail.Identity = id
+	}
+
+	if c.SshKey != nil {
+		sk := &bitwardenv1.SshKeyData{}
+		var derr error
+		if sk.PrivateKey, derr = bwcrypto.DecryptString(c.SshKey.PrivateKey, key); derr != nil {
+			return nil, derr
+		}
+		if sk.PublicKey, derr = bwcrypto.DecryptString(c.SshKey.PublicKey, key); derr != nil {
+			return nil, derr
+		}
+		if sk.KeyFingerprint, derr = bwcrypto.DecryptString(c.SshKey.KeyFingerprint, key); derr != nil {
+			return nil, derr
+		}
+		detail.SshKey = sk
 	}
 
 	for _, f := range c.Fields {

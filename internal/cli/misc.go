@@ -39,6 +39,8 @@ func (a *App) configCmd() *cobra.Command {
 					"fido_transport": a.Config.FidoTransport,
 					"fido_device":    a.Config.FidoDevice,
 					"timeout":        a.Config.Timeout.String(),
+					"copy_ttl":       a.Config.CopyTTL.String(),
+					"auto_unlock":    a.Config.AutoUnlock,
 				})
 			}
 			s := sheet.New(a.Out)
@@ -64,6 +66,8 @@ func (a *App) configCmd() *cobra.Command {
 				s.Row("FIDO device", a.Config.FidoDevice)
 			}
 			s.Row("Timeout", a.Config.Timeout.String())
+			s.Row("Copy TTL", a.Config.CopyTTL.String())
+			s.Row("Auto-unlock", fmt.Sprintf("%v", a.Config.AutoUnlock))
 			return s.Flush()
 		},
 	})
@@ -105,13 +109,35 @@ func (a *App) wireCompletions(root *cobra.Command) {
 		_ = unlockCmd.RegisterFlagCompletionFunc("method", cobrax.CompleteStatic("auto", "password", "fido"))
 		_ = unlockCmd.RegisterFlagCompletionFunc("transport", cobrax.CompleteStatic("auto", "hid", "nfc"))
 	}
+	if getTopCmd, _, err := root.Find([]string{"get"}); err == nil && getTopCmd != nil {
+		getTopCmd.ValidArgsFunction = a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, false)
+		_ = getTopCmd.RegisterFlagCompletionFunc("field", a.completeFieldFlag())
+	}
+	if readCmd, _, err := root.Find([]string{"read"}); err == nil && readCmd != nil {
+		readCmd.ValidArgsFunction = a.completeSecretRef()
+	}
 	if listCmd, _, err := root.Find([]string{"item", "list"}); err == nil && listCmd != nil {
-		_ = listCmd.RegisterFlagCompletionFunc("type", cobrax.CompleteStatic("login", "note", "card", "identity"))
+		_ = listCmd.RegisterFlagCompletionFunc("type", cobrax.CompleteStatic("login", "note", "card", "identity", "ssh"))
 		_ = listCmd.RegisterFlagCompletionFunc("folder", a.completeFolders())
+	}
+	if searchCmd, _, err := root.Find([]string{"item", "search"}); err == nil && searchCmd != nil {
+		_ = searchCmd.RegisterFlagCompletionFunc("type", cobrax.CompleteStatic("login", "note", "card", "identity", "ssh"))
+		_ = searchCmd.RegisterFlagCompletionFunc("folder", a.completeFolders())
 	}
 	if getCmd, _, err := root.Find([]string{"item", "get"}); err == nil && getCmd != nil {
 		getCmd.ValidArgsFunction = a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, false)
 		_ = getCmd.RegisterFlagCompletionFunc("field", a.completeFieldFlag())
+	}
+	if createCmd, _, err := root.Find([]string{"item", "create"}); err == nil && createCmd != nil {
+		_ = createCmd.RegisterFlagCompletionFunc("type", cobrax.CompleteStatic("login", "note", "card", "identity", "ssh"))
+		_ = createCmd.RegisterFlagCompletionFunc("folder", a.completeFolders())
+	}
+	if editCmd, _, err := root.Find([]string{"item", "edit"}); err == nil && editCmd != nil {
+		editCmd.ValidArgsFunction = a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, false)
+		_ = editCmd.RegisterFlagCompletionFunc("folder", a.completeFolders())
+	}
+	if delCmd, _, err := root.Find([]string{"item", "delete"}); err == nil && delCmd != nil {
+		delCmd.ValidArgsFunction = a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_UNSPECIFIED, false)
 	}
 	if fieldCmd, _, err := root.Find([]string{"item", "field"}); err == nil && fieldCmd != nil {
 		fieldCmd.ValidArgsFunction = a.completeItemFieldArgs()
@@ -125,6 +151,9 @@ func (a *App) wireCompletions(root *cobra.Command) {
 	if totpCmd, _, err := root.Find([]string{"item", "totp"}); err == nil && totpCmd != nil {
 		totpCmd.ValidArgsFunction = a.completeItems(bitwardenv1.CipherType_CIPHER_TYPE_LOGIN, true)
 	}
+	if fldDelCmd, _, err := root.Find([]string{"folder", "delete"}); err == nil && fldDelCmd != nil {
+		fldDelCmd.ValidArgsFunction = a.completeFolders()
+	}
 	if fidoList, _, err := root.Find([]string{"fido", "list"}); err == nil && fidoList != nil {
 		_ = fidoList.RegisterFlagCompletionFunc("transport", cobrax.CompleteStatic("auto", "hid", "nfc"))
 	}
@@ -132,15 +161,24 @@ func (a *App) wireCompletions(root *cobra.Command) {
 
 func attachExamples(root *cobra.Command) {
 	examples := map[string]string{
-		"status":        "bitwarden-client status\nbitwarden-client status -o json\nbitwarden-client status -o yaml",
-		"login":         "bitwarden-client login --email alice@example.com\nbitwarden-client login --method fido",
-		"unlock":        "bitwarden-client unlock\nbitwarden-client unlock --method fido",
-		"item list":     "bitwarden-client item list --type login -o yaml\nbitwarden-client item list --favorite",
-		"item get":      "bitwarden-client item get \"GitHub\" -o yaml\nbitwarden-client item get \"GitHub\" -f password --raw",
-		"item field":    "bitwarden-client item field \"GitHub\" username --raw\nbitwarden-client item field \"Corp Card\" card.number -o json",
-		"item password": "bitwarden-client item password \"GitHub\" --raw",
-		"item totp":     "bitwarden-client item totp \"GitHub\"",
-		"fido list":     "bitwarden-client fido list --transport auto",
+		"status":         "bitwarden-client status\nbitwarden-client status -o json\nbitwarden-client status -o yaml",
+		"login":          "bitwarden-client login --email alice@example.com\nbitwarden-client login --method fido",
+		"unlock":         "bitwarden-client unlock\nbitwarden-client unlock --method fido",
+		"get":            "bitwarden-client get \"GitHub\"\nbitwarden-client get \"GitHub\" -f password --copy",
+		"read":           "bitwarden-client read \"bw://GitHub/password\" --raw\nbitwarden-client read \"bw://Prod DB/fields.API_KEY\" -c",
+		"run":            "TOKEN=\"bw://GitHub/fields.API_KEY\" bitwarden-client run -- printenv TOKEN\nbitwarden-client run --env-file .env.bw -- docker compose up",
+		"generate":       "bitwarden-client generate -l 32\nbitwarden-client gen --passphrase -w 6 --capitalize -c",
+		"git-credential": "git config --global credential.helper 'bitwarden-client git-credential'",
+		"doctor":         "bitwarden-client doctor\nbitwarden-client doctor -o json",
+		"item list":      "bitwarden-client item ls --type login -o yaml\nbitwarden-client item ls --type ssh",
+		"item get":       "bitwarden-client item get \"GitHub\" -o yaml\nbitwarden-client item get \"GitHub\" -f password --raw",
+		"item create":    "bitwarden-client item create \"Prod DB\" --folder Production --username pgadmin --generate\nbitwarden-client item create \"Deploy Key\" --type ssh --private-key-file ~/.ssh/id_ed25519",
+		"item edit":      "bitwarden-client item edit \"Prod DB\" --generate\nbitwarden-client item edit \"Prod DB\" --field env=staging",
+		"item field":     "bitwarden-client item field \"GitHub\" username --raw\nbitwarden-client item field \"Corp Card\" card.number -o json",
+		"item password":  "bitwarden-client item pw \"GitHub\" --raw\nbitwarden-client item pw \"GitHub\" --copy",
+		"item totp":      "bitwarden-client item totp \"GitHub\"",
+		"folder create":  "bitwarden-client folder create Production",
+		"fido list":      "bitwarden-client fido list --transport auto",
 	}
 	cobrax.AttachExamples(root, examples)
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/smartcard-go/bitwarden/internal/config"
 	"github.com/smartcard-go/bitwarden/internal/server"
+	"github.com/smartcard-go/bitwarden/internal/sshagent"
 	"github.com/smartcard-go/bitwarden/internal/state"
 	"github.com/smartcard-go/bitwarden/internal/vault"
 	"github.com/smartcard-go/daemonkit/ipc"
@@ -57,6 +58,7 @@ type flags struct {
 	stateDir          string
 	fidoTransport     string
 	fidoDevice        string
+	sshAgentSocket    string
 }
 
 func newRootCmd() *cobra.Command {
@@ -87,6 +89,7 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&f.stateDir, "state-dir", state.DefaultStateDir(), "directory for non-secret local state (device_id)")
 	pf.StringVar(&f.fidoTransport, "fido-transport", "auto", "default FIDO transport: auto, hid, nfc")
 	pf.StringVar(&f.fidoDevice, "fido-device", "", "default FIDO device selector")
+	pf.StringVar(&f.sshAgentSocket, "ssh-agent-socket", "", "Unix domain socket path for read-only OpenSSH ssh-agent (empty disables)")
 
 	serveCmd := &cobra.Command{
 		Use:   "serve",
@@ -129,6 +132,12 @@ func newRootCmd() *cobra.Command {
 			s.Row("Lock on sleep", fmt.Sprintf("%v", cfg.LockOnSleep))
 			s.Row("State dir", cfg.StateDir)
 			s.Row("FIDO transport", cfg.FidoTransport)
+			if cfg.FidoDevice != "" {
+				s.Row("FIDO device", cfg.FidoDevice)
+			}
+			if cfg.SSHAgentSocket != "" {
+				s.Row("SSH agent socket", cfg.SSHAgentSocket)
+			}
 			if len(cfg.AllowExes) > 0 {
 				s.Row("Allowed exes", strings.Join(cfg.AllowExes, ", "))
 			}
@@ -177,13 +186,15 @@ func runServe(cmd *cobra.Command, f *flags) error {
 	}
 
 	v := vault.New(vault.Options{
-		DefaultServerURL:  cfg.ServerURL,
-		DefaultRegion:     cfg.Region,
-		LockTimeout:       cfg.LockTimeout,
-		MaxUnlockDuration: cfg.MaxUnlockDuration,
-		DeviceID:          deviceID,
-		DeviceName:        cfg.DeviceName,
-		Logger:            logger,
+		DefaultServerURL:     cfg.ServerURL,
+		DefaultRegion:        cfg.Region,
+		DefaultFidoTransport: cfg.FidoTransport,
+		DefaultFidoDevice:    cfg.FidoDevice,
+		LockTimeout:          cfg.LockTimeout,
+		MaxUnlockDuration:    cfg.MaxUnlockDuration,
+		DeviceID:             deviceID,
+		DeviceName:           cfg.DeviceName,
+		Logger:               logger,
 	})
 
 	watchCtx, cancelWatch := context.WithCancel(cmd.Context())
@@ -210,11 +221,41 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		"max_unlock_duration", cfg.MaxUnlockDuration,
 		"lock_on_screen_lock", cfg.LockOnScreenLock,
 		"lock_on_sleep", cfg.LockOnSleep,
+		"ssh_agent_socket", cfg.SSHAgentSocket,
 	)
 
-	return server.ServeUnix(cmd.Context(), cfg.Socket, server.Options{
-		Vault:       v,
-		Logger:      logger,
-		AllowedExes: cfg.AllowExes,
-	})
+	if cfg.SSHAgentSocket == "" {
+		return server.ServeUnix(cmd.Context(), cfg.Socket, server.Options{
+			Vault:       v,
+			Logger:      logger,
+			AllowedExes: cfg.AllowExes,
+		})
+	}
+
+	serveCtx, cancelServe := context.WithCancel(cmd.Context())
+	defer cancelServe()
+
+	errCh := make(chan error, 2)
+	go func() {
+		errCh <- server.ServeUnix(serveCtx, cfg.Socket, server.Options{
+			Vault:       v,
+			Logger:      logger,
+			AllowedExes: cfg.AllowExes,
+		})
+	}()
+	go func() {
+		errCh <- sshagent.ServeUnix(serveCtx, cfg.SSHAgentSocket, sshagent.Options{
+			Vault:       v,
+			Logger:      logger,
+			AllowedExes: cfg.AllowExes,
+		})
+	}()
+
+	err1 := <-errCh
+	cancelServe()
+	err2 := <-errCh
+	if err1 != nil {
+		return err1
+	}
+	return err2
 }

@@ -72,6 +72,44 @@ func (h *vaultHandler) ListFolders(_ context.Context, _ *bitwardenv1.ListFolders
 	return &bitwardenv1.ListFoldersResponse{Folders: folders}, nil
 }
 
+func (h *vaultHandler) CreateItem(ctx context.Context, req *bitwardenv1.CreateItemRequest) (*bitwardenv1.CreateItemResponse, error) {
+	item, err := h.vault.CreateItem(ctx, req.Item)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.CreateItemResponse{Item: item}, nil
+}
+
+func (h *vaultHandler) EditItem(ctx context.Context, req *bitwardenv1.EditItemRequest) (*bitwardenv1.EditItemResponse, error) {
+	item, err := h.vault.EditItem(ctx, req.Query, req.Item)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.EditItemResponse{Item: item}, nil
+}
+
+func (h *vaultHandler) DeleteItem(ctx context.Context, req *bitwardenv1.DeleteItemRequest) (*bitwardenv1.DeleteItemResponse, error) {
+	if err := h.vault.DeleteItem(ctx, req.Query, req.Permanent); err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.DeleteItemResponse{}, nil
+}
+
+func (h *vaultHandler) CreateFolder(ctx context.Context, req *bitwardenv1.CreateFolderRequest) (*bitwardenv1.CreateFolderResponse, error) {
+	folder, err := h.vault.CreateFolder(ctx, req.Name)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.CreateFolderResponse{Folder: folder}, nil
+}
+
+func (h *vaultHandler) DeleteFolder(ctx context.Context, req *bitwardenv1.DeleteFolderRequest) (*bitwardenv1.DeleteFolderResponse, error) {
+	if err := h.vault.DeleteFolder(ctx, req.Query); err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.DeleteFolderResponse{}, nil
+}
+
 func mapVaultError(err error) error {
 	if err == nil {
 		return nil
@@ -86,7 +124,7 @@ func mapVaultError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	case errors.Is(err, vault.ErrItemNotFound), errors.Is(err, vault.ErrFieldNotFound), errors.Is(err, vault.ErrNoTOTP):
 		return connect.NewError(connect.CodeNotFound, err.Error())
-	case errors.Is(err, vault.ErrAmbiguousItem):
+	case errors.Is(err, vault.ErrAmbiguousItem), errors.Is(err, vault.ErrInvalidInput):
 		return connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	if apiErr, ok := errors.AsType[*bwapi.APIError](err); ok {

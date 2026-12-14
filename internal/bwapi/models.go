@@ -305,20 +305,22 @@ type FolderResponse struct {
 
 // CipherResponse represents an encrypted cipher returned by /api/sync.
 type CipherResponse struct {
-	ID             string       `json:"Id"`
-	OrganizationID string       `json:"OrganizationId"`
-	FolderID       string       `json:"FolderId"`
-	Type           int          `json:"Type"`
-	Name           string       `json:"Name"`
-	Notes          string       `json:"Notes"`
-	Key            string       `json:"Key"`
-	Favorite       bool         `json:"Favorite"`
-	RevisionDate   string       `json:"RevisionDate"`
-	DeletedDate    string       `json:"DeletedDate"`
-	Login          *LoginAPI    `json:"Login"`
-	Card           *CardAPI     `json:"Card"`
-	Identity       *IdentityAPI `json:"Identity"`
-	Fields         []FieldAPI   `json:"Fields"`
+	ID             string         `json:"Id"`
+	OrganizationID string         `json:"OrganizationId"`
+	FolderID       string         `json:"FolderId"`
+	Type           int            `json:"Type"`
+	Name           string         `json:"Name"`
+	Notes          string         `json:"Notes"`
+	Key            string         `json:"Key"`
+	Favorite       bool           `json:"Favorite"`
+	RevisionDate   string         `json:"RevisionDate"`
+	DeletedDate    string         `json:"DeletedDate"`
+	Login          *LoginAPI      `json:"Login"`
+	SecureNote     *SecureNoteAPI `json:"SecureNote"`
+	Card           *CardAPI       `json:"Card"`
+	Identity       *IdentityAPI   `json:"Identity"`
+	SshKey         *SSHKeyAPI     `json:"SshKey"`
+	Fields         []FieldAPI     `json:"Fields"`
 }
 
 // LoginAPI holds encrypted Login cipher fields.
@@ -333,6 +335,11 @@ type LoginAPI struct {
 type LoginURIAPI struct {
 	URI   string `json:"Uri"`
 	Match *int   `json:"Match"`
+}
+
+// SecureNoteAPI holds encrypted Secure Note cipher options.
+type SecureNoteAPI struct {
+	Type int `json:"Type"`
 }
 
 // CardAPI holds encrypted Card cipher fields.
@@ -367,11 +374,40 @@ type IdentityAPI struct {
 	LicenseNumber  string `json:"LicenseNumber"`
 }
 
+// SSHKeyAPI holds encrypted SSH Key cipher (Type 5) fields.
+type SSHKeyAPI struct {
+	PrivateKey     string `json:"PrivateKey"`
+	PublicKey      string `json:"PublicKey"`
+	KeyFingerprint string `json:"KeyFingerprint"`
+}
+
 // FieldAPI holds an encrypted custom cipher field.
 type FieldAPI struct {
 	Name  string `json:"Name"`
 	Value string `json:"Value"`
 	Type  int    `json:"Type"`
+}
+
+// CipherRequest represents a Bitwarden create or update cipher payload.
+type CipherRequest struct {
+	Type           int            `json:"Type"`
+	FolderID       *string        `json:"FolderId"`
+	OrganizationID *string        `json:"OrganizationId,omitempty"`
+	Name           string         `json:"Name"`
+	Notes          *string        `json:"Notes"`
+	Key            *string        `json:"Key,omitempty"`
+	Favorite       bool           `json:"Favorite"`
+	Login          *LoginAPI      `json:"Login,omitempty"`
+	SecureNote     *SecureNoteAPI `json:"SecureNote,omitempty"`
+	Card           *CardAPI       `json:"Card,omitempty"`
+	Identity       *IdentityAPI   `json:"Identity,omitempty"`
+	SshKey         *SSHKeyAPI     `json:"SshKey,omitempty"`
+	Fields         []FieldAPI     `json:"Fields,omitempty"`
+}
+
+// FolderRequest represents a Bitwarden create/update folder payload.
+type FolderRequest struct {
+	Name string `json:"Name"`
 }
 
 func parseWebAuthn2FAOptions(data map[string]map[string]any) *PublicKeyCredentialRequestOptions {

@@ -20,6 +20,11 @@ service VaultService {
   rpc ListFolders(ListFoldersRequest) returns (ListFoldersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  rpc CreateItem(CreateItemRequest) returns (CreateItemResponse);
+  rpc EditItem(EditItemRequest) returns (EditItemResponse);
+  rpc DeleteItem(DeleteItemRequest) returns (DeleteItemResponse);
+  rpc CreateFolder(CreateFolderRequest) returns (CreateFolderResponse);
+  rpc DeleteFolder(DeleteFolderRequest) returns (DeleteFolderResponse);
 }
 
 message SyncRequest {
@@ -67,3 +72,41 @@ message ListFoldersRequest {}
 message ListFoldersResponse {
   repeated Folder folders = 1;
 }
+
+message CreateItemRequest {
+  ItemDetail item = 1 [(buf.validate.field).required = true];
+}
+
+message CreateItemResponse {
+  ItemDetail item = 1;
+}
+
+message EditItemRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+  ItemDetail item = 2 [(buf.validate.field).required = true];
+}
+
+message EditItemResponse {
+  ItemDetail item = 1;
+}
+
+message DeleteItemRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+  bool permanent = 2;
+}
+
+message DeleteItemResponse {}
+
+message CreateFolderRequest {
+  string name = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message CreateFolderResponse {
+  Folder folder = 1;
+}
+
+message DeleteFolderRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message DeleteFolderResponse {}

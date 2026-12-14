@@ -193,6 +193,13 @@ func (v *Vault) LoginFidoPrf(ctx context.Context, deviceSelector, transport, ser
 		rpID = ep.RPID
 	}
 
+	if deviceSelector == "" {
+		deviceSelector = v.defaultFidoDevice
+	}
+	if transport == "" {
+		transport = v.defaultFidoTransport
+	}
+
 	res, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{
 		DeviceSelector:   deviceSelector,
 		Transport:        transport,
@@ -411,6 +418,13 @@ func (v *Vault) UnlockFidoPrf(ctx context.Context, deviceSelector, transport str
 			ID:         prfOpt.CredentialID,
 			Transports: prfOpt.Transports,
 		}}
+	}
+
+	if deviceSelector == "" {
+		deviceSelector = v.defaultFidoDevice
+	}
+	if transport == "" {
+		transport = v.defaultFidoTransport
 	}
 
 	res, err := fido.AssertWebAuthn(ctx, fido.AssertOptions{

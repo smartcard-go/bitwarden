@@ -14,6 +14,7 @@ server:
   lock-on-screen-lock: true
   lock-on-sleep: true
   device-name: workstation
+  # ssh-agent-socket: /run/user/1000/bitwarden-server/ssh-agent.sock # optional read-only OpenSSH agent
   # allow-exe:
   #   - /usr/local/bin/bitwarden-client
 
@@ -22,5 +23,7 @@ client:
   # email: user@example.com
   transport: auto # auto, hid, or nfc
   timeout: 30s
+  copy-ttl: 30s # auto-clear clipboard after --copy (0s disables)
+  auto-unlock: false # prompt to unlock automatically when vault is locked
   output: text # text, json, or yaml
   json: false # shorthand for output: json

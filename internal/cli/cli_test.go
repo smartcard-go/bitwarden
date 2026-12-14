@@ -2,18 +2,23 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json/v2"
+	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +28,7 @@ import (
 	"github.com/smartcard-go/ctap/ctaptest"
 	"github.com/smartcard-go/hid"
 	"github.com/smartcard-go/hid/hidtest"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
@@ -522,5 +528,460 @@ func TestCLILoginUsesConfiguredAuthMethodAndTransport(t *testing.T) {
 
 	if _, _, err := runCLI("--config", cfgPath, "logout"); err != nil {
 		t.Fatalf("logout: %v", err)
+	}
+}
+
+type fakeClipboard struct {
+	mu   sync.Mutex
+	text string
+}
+
+func (f *fakeClipboard) Name() string { return "fake-clipboard" }
+func (f *fakeClipboard) Copy(_ context.Context, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.text = text
+	return nil
+}
+func (f *fakeClipboard) Read(_ context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.text, nil
+}
+
+type devSetup struct {
+	run  func(args ...string) (string, string, error)
+	in   *bytes.Buffer
+	clip *fakeClipboard
+	pub  string
+	priv string
+}
+
+func newFullDevCLISetup(t *testing.T) devSetup {
+	t.Helper()
+
+	const email = "alice@example.com"
+	const password = "dev-password"
+	const kdfIters = 50
+	pin := []byte("123456")
+
+	mk, _ := bwcrypto.DeriveMasterKey([]byte(password), email, bwcrypto.KDFParams{Type: 0, Iterations: kdfIters})
+	hash, _ := bwcrypto.MasterPasswordHash(mk, []byte(password))
+	stretched, _ := bwcrypto.StretchKey(mk)
+	defer stretched.Clear()
+
+	userKey := make([]byte, 64)
+	_, _ = rand.Read(userKey)
+	userSym, _ := bwcrypto.ParseSymKey(userKey)
+	defer userSym.Clear()
+
+	protectedKey, _ := bwcrypto.EncryptSym(userKey, stretched)
+	enc := func(s string) string {
+		out, _ := bwcrypto.EncryptSym([]byte(s), userSym)
+		return out
+	}
+
+	pubEd, privEd, _ := ed25519.GenerateKey(rand.Reader)
+	sshPub, _ := ssh.NewPublicKey(pubEd)
+	privBlock, _ := ssh.MarshalPrivateKey(privEd, "alice@work")
+	privPEM := string(pem.EncodeToMemory(privBlock))
+	pubAuth := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
+	sshFP := ssh.FingerprintSHA256(sshPub)
+
+	// Virtual FIDO2 key so `doctor` and FIDO paths succeed too.
+	auth := ctaptest.New()
+	hidSvc := hidtest.Use(t)
+	hidSvc.AddDevice(hid.DeviceInfo{
+		Path:      "/dev/hidraw-dev",
+		VendorID:  0x1050,
+		ProductID: 0x0407,
+		UsagePage: hid.UsagePageFIDO,
+		Usage:     hid.UsageFIDO,
+		Product:   "Dev Test FIDO",
+	}, auth.HIDHandler())
+
+	var mu sync.Mutex
+	nextCipherID := 10
+	nextFolderID := 10
+	folders := []bwapi.FolderResponse{{ID: "f1", Name: enc("Personal")}}
+	ciphers := []bwapi.CipherResponse{
+		{
+			ID: "c1", FolderID: "f1", Type: 1, Name: enc("GitHub"), Notes: enc("gh notes"),
+			Login: &bwapi.LoginAPI{
+				Username: enc("alice"),
+				Password: enc("s3cr3t-gh"),
+				Totp:     enc("GEZDGNBVGY3TQOJQ"),
+				Uris:     []bwapi.LoginURIAPI{{URI: enc("https://github.com/smartcard-go")}},
+			},
+			Fields: []bwapi.FieldAPI{
+				{Name: enc("API_TOKEN"), Value: enc("tok-secret-99"), Type: 1},
+			},
+		},
+		{
+			ID: "c2", FolderID: "f1", Type: 3, Name: enc("Corp Card"),
+			Card: &bwapi.CardAPI{Number: enc("42424242"), Code: enc("321")},
+		},
+		{
+			ID: "c3", FolderID: "f1", Type: 5, Name: enc("Work SSH Key"),
+			SshKey: &bwapi.SSHKeyAPI{
+				PrivateKey:     enc(privPEM),
+				PublicKey:      enc(pubAuth),
+				KeyFingerprint: enc(sshFP),
+			},
+		},
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /identity/accounts/prelogin", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, bwapi.PreloginResponse{Kdf: 0, KdfIterations: kdfIters})
+	})
+	mux.HandleFunc("POST /identity/connect/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("password") != hash {
+			http.Error(w, "bad pass", http.StatusBadRequest)
+			return
+		}
+		_ = json.MarshalWrite(w, bwapi.TokenResponse{
+			AccessToken: "at", RefreshToken: "rt", ExpiresIn: 3600, TokenType: "Bearer", Key: protectedKey,
+		})
+	})
+	mux.HandleFunc("GET /api/sync", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = json.MarshalWrite(w, bwapi.SyncResponse{
+			Profile: &bwapi.ProfileResponse{ID: "u1", Email: email},
+			Folders: append([]bwapi.FolderResponse(nil), folders...),
+			Ciphers: append([]bwapi.CipherResponse(nil), ciphers...),
+		})
+	})
+	mux.HandleFunc("POST /api/folders", func(w http.ResponseWriter, r *http.Request) {
+		var req bwapi.FolderRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		nextFolderID++
+		resp := bwapi.FolderResponse{ID: fmt.Sprintf("f-%d", nextFolderID), Name: req.Name}
+		folders = append(folders, resp)
+		_ = json.MarshalWrite(w, resp)
+	})
+	mux.HandleFunc("DELETE /api/folders/{id}", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("POST /api/ciphers", func(w http.ResponseWriter, r *http.Request) {
+		var req bwapi.CipherRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		nextCipherID++
+		var folderID, notes string
+		if req.FolderID != nil {
+			folderID = *req.FolderID
+		}
+		if req.Notes != nil {
+			notes = *req.Notes
+		}
+		resp := bwapi.CipherResponse{
+			ID:         fmt.Sprintf("c-%d", nextCipherID),
+			Type:       req.Type,
+			Name:       req.Name,
+			FolderID:   folderID,
+			Favorite:   req.Favorite,
+			Notes:      notes,
+			Login:      req.Login,
+			SecureNote: req.SecureNote,
+			Card:       req.Card,
+			Identity:   req.Identity,
+			SshKey:     req.SshKey,
+			Fields:     req.Fields,
+		}
+		ciphers = append(ciphers, resp)
+		_ = json.MarshalWrite(w, resp)
+	})
+	mux.HandleFunc("PUT /api/ciphers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var req bwapi.CipherRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var folderID, notes string
+		if req.FolderID != nil {
+			folderID = *req.FolderID
+		}
+		if req.Notes != nil {
+			notes = *req.Notes
+		}
+		_ = json.MarshalWrite(w, bwapi.CipherResponse{
+			ID:         id,
+			Type:       req.Type,
+			Name:       req.Name,
+			FolderID:   folderID,
+			Favorite:   req.Favorite,
+			Notes:      notes,
+			Login:      req.Login,
+			SecureNote: req.SecureNote,
+			Card:       req.Card,
+			Identity:   req.Identity,
+			SshKey:     req.SshKey,
+			Fields:     req.Fields,
+		})
+	})
+	mux.HandleFunc("PUT /api/ciphers/{id}/delete", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("DELETE /api/ciphers/{id}", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	hs := httptest.NewServer(mux)
+	t.Cleanup(hs.Close)
+
+	logger, _ := logging.New(logging.Config{Level: "warn", Format: "text"}, io.Discard)
+	v := vault.New(vault.Options{
+		DefaultServerURL: hs.URL,
+		LockTimeout:      5 * time.Minute,
+		DeviceID:         "cli-full-dev",
+		HTTPClient:       hs.Client(),
+		Logger:           logger,
+	})
+	t.Cleanup(v.Logout)
+
+	connSrv := server.NewConnectServer(server.Options{
+		Vault:          v,
+		Logger:         logger,
+		AllowInProcess: true,
+	})
+	tr := connectinprocess.New(connSrv)
+
+	clip := &fakeClipboard{}
+	var stdinBuf bytes.Buffer
+	runCLI := func(args ...string) (string, string, error) {
+		var out, errOut bytes.Buffer
+		app := cli.NewApp()
+		app.In = &stdinBuf
+		app.Out = &out
+		app.Err = &errOut
+		app.IsTerminal = func(io.Writer) bool { return false }
+		app.Clipboard = clip
+		app.DialTransport = func(config.ClientConfig) connect.Transport { return tr }
+		app.Prompter.AskSecret = func(prompt string) ([]byte, error) {
+			if strings.Contains(prompt, "PIN") {
+				return bytes.Clone(pin), nil
+			}
+			return []byte(password), nil
+		}
+		app.Prompter.AskConfirm = func(string) bool { return true }
+		err := app.Run(t.Context(), args)
+		return out.String(), errOut.String(), err
+	}
+
+	if _, _, err := runCLI("login", "--email", email); err != nil {
+		t.Fatalf("initial login failed: %v", err)
+	}
+
+	return devSetup{
+		run:  runCLI,
+		in:   &stdinBuf,
+		clip: clip,
+		pub:  pubAuth,
+		priv: privPEM,
+	}
+}
+
+func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
+	setup := newFullDevCLISetup(t)
+
+	// 1. ParseSecretRef and `read bw://<item>/<field>`
+	if _, err := cli.ParseSecretRef("not-a-uri"); err == nil {
+		t.Fatal("expected error for invalid secret ref")
+	}
+	ref, err := cli.ParseSecretRef("bw://prod/db/password")
+	if err != nil || ref.Item != "prod/db" || ref.Field != "password" {
+		t.Fatalf("ParseSecretRef(slash item) = (%+v, %v)", ref, err)
+	}
+	out, _, err := setup.run("read", "bw://GitHub/password", "--raw")
+	if err != nil || out != "s3cr3t-gh" {
+		t.Fatalf("read password = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("read", "bw://Corp Card/card.number", "-o", "json")
+	if err != nil || !strings.Contains(out, `"42424242"`) {
+		t.Fatalf("read card.number -o json = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("read", "bw://GitHub/fields.API_TOKEN", "--raw")
+	if err != nil || out != "tok-secret-99" {
+		t.Fatalf("read custom field = (%q, %v)", out, err)
+	}
+
+	// 2. `--copy` with fake clipboard on `read` and `item pw`
+	out, errOut, err := setup.run("item", "pw", "GitHub", "-c")
+	if err != nil || out != "" || !strings.Contains(errOut, "Copied") {
+		t.Fatalf("item pw -c = (out=%q, err=%q, %v)", out, errOut, err)
+	}
+	copied, _ := setup.clip.Read(t.Context())
+	if copied != "s3cr3t-gh" {
+		t.Fatalf("clipboard = %q, want s3cr3t-gh", copied)
+	}
+	if _, _, err := setup.run("read", "bw://GitHub/fields.API_TOKEN", "--copy"); err != nil {
+		t.Fatalf("read --copy: %v", err)
+	}
+	copied, _ = setup.clip.Read(t.Context())
+	if copied != "tok-secret-99" {
+		t.Fatalf("clipboard after read --copy = %q", copied)
+	}
+
+	// 3. Aliases, FolderName column, SSH key rendering & masking, and top-level `get`
+	out, _, err = setup.run("i", "ls")
+	if err != nil || !strings.Contains(out, "Personal") || !strings.Contains(out, "Work SSH Key") {
+		t.Fatalf("i ls = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("get", "GitHub", "-f", "password", "--raw")
+	if err != nil || out != "s3cr3t-gh" {
+		t.Fatalf("top-level get = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("i", "f", "Corp Card", "card.number", "--raw")
+	if err != nil || out != "42424242" {
+		t.Fatalf("i f = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("folders", "ls")
+	if err != nil || !strings.Contains(out, "Personal") {
+		t.Fatalf("folders ls = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("get", "Work SSH Key")
+	if err != nil || !strings.Contains(out, "SSH Key") || !strings.Contains(out, setup.pub) || strings.Contains(out, "OPENSSH PRIVATE KEY") {
+		t.Fatalf("get SSH key should show pubkey and mask privkey:\n%s (%v)", out, err)
+	}
+	out, _, err = setup.run("get", "Work SSH Key", "--show-password")
+	if err != nil || !strings.Contains(out, "OPENSSH PRIVATE KEY") {
+		t.Fatalf("get SSH key --show-password missing private key:\n%s (%v)", out, err)
+	}
+
+	// 4. `run` env injection + --env-file + stdout/stderr masking + --no-masking + non-zero exit
+	envFile := filepath.Join(t.TempDir(), ".env.bw")
+	if err := os.WriteFile(envFile, []byte("TOK=\"bw://GitHub/fields.API_TOKEN\"\nPLAIN=hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_PASS", "bw://GitHub/password")
+	out, errOut, err = setup.run("run", "--env-file", envFile, "--", "/bin/sh", "-c", `printf "%s|%s|%s\n" "$GH_PASS" "$TOK" "$PLAIN"; printf "err:%s\n" "$GH_PASS" >&2`)
+	if err != nil {
+		t.Fatalf("run masked: %v (stderr=%q)", err, errOut)
+	}
+	if out != "[REDACTED]|[REDACTED]|hello\n" {
+		t.Fatalf("run stdout masking = %q, want '[REDACTED]|[REDACTED]|hello\\n'", out)
+	}
+	if errOut != "err:[REDACTED]\n" {
+		t.Fatalf("run stderr masking = %q, want 'err:[REDACTED]\\n'", errOut)
+	}
+	out, _, err = setup.run("run", "--env-file", envFile, "--no-masking", "--", "/bin/sh", "-c", `printf "%s|%s" "$GH_PASS" "$TOK"`)
+	if err != nil || out != "s3cr3t-gh|tok-secret-99" {
+		t.Fatalf("run --no-masking = (%q, %v)", out, err)
+	}
+	if _, _, err = setup.run("run", "--", "/bin/sh", "-c", "exit 42"); err == nil {
+		t.Fatal("expected non-nil error for child exit 42")
+	}
+
+	// 5. `git-credential` helper
+	setup.in.Reset()
+	setup.in.WriteString("protocol=https\nhost=github.com\npath=smartcard-go/bitwarden.git\n\n")
+	out, _, err = setup.run("git-credential", "get")
+	if err != nil || out != "username=alice\npassword=s3cr3t-gh\n" {
+		t.Fatalf("git-credential get = (%q, %v)", out, err)
+	}
+	setup.in.Reset()
+	setup.in.WriteString("protocol=https\nhost=unmatched.example.org\n\n")
+	out, _, err = setup.run("git-credential", "get")
+	if err != nil || out != "" {
+		t.Fatalf("git-credential unmatched = (%q, %v)", out, err)
+	}
+	if out, _, err = setup.run("git-credential", "store"); err != nil || out != "" {
+		t.Fatalf("git-credential store = (%q, %v)", out, err)
+	}
+
+	// 6. `generate` / `gen` (does not require server)
+	out, _, err = setup.run("generate", "-l", "32", "--raw")
+	if err != nil || len(out) != 32 {
+		t.Fatalf("generate -l 32 = (len=%d, %v)", len(out), err)
+	}
+	out, _, err = setup.run("gen", "--passphrase", "-w", "5", "-o", "json")
+	if err != nil || !strings.Contains(out, `"mode": "passphrase"`) {
+		t.Fatalf("gen --passphrase -o json = (%q, %v)", out, err)
+	}
+	if _, _, err = setup.run("gen", "--passphrase", "-w", "4", "-c"); err != nil {
+		t.Fatalf("gen -c: %v", err)
+	}
+
+	// 7. `doctor`
+	out, _, err = setup.run("doctor", "-o", "json")
+	if err != nil || !strings.Contains(out, `"passed": true`) || !strings.Contains(out, `"fake-clipboard (injected)"`) {
+		t.Fatalf("doctor -o json = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("doctor")
+	if err != nil || !strings.Contains(out, "fake-clipboard") || !strings.Contains(out, "daemon") {
+		t.Fatalf("doctor = (%q, %v)", out, err)
+	}
+
+	// 8. `--auto-unlock` when vault is locked must unlock transparently and keep stdout pure
+	if _, _, err := setup.run("lock"); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	out, errOut, err = setup.run("--auto-unlock", "read", "bw://GitHub/password", "--raw")
+	if err != nil || out != "s3cr3t-gh" || !strings.Contains(errOut, "unlocking") {
+		t.Fatalf("--auto-unlock read = (out=%q, errOut=%q, %v)", out, errOut, err)
+	}
+
+	// 9. CRUD round-trip: folder create -> item create --generate -> item edit -> item delete -> folder delete
+	out, _, err = setup.run("folder", "create", "Production")
+	if err != nil || !strings.Contains(out, "Production") {
+		t.Fatalf("folder create = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("item", "create", "Prod DB", "--folder", "Production", "--username", "pgadmin", "--generate", "--uri", "https://db.internal", "--field", "env=prod", "-o", "yaml")
+	if err != nil || !strings.Contains(out, "Prod DB") || !strings.Contains(out, "Production") {
+		t.Fatalf("item create = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("item", "edit", "Prod DB", "--notes", "rotated", "--field", "env=staging", "-o", "json")
+	if err != nil || !strings.Contains(out, "rotated") || !strings.Contains(out, "staging") {
+		t.Fatalf("item edit = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("item", "delete", "Prod DB")
+	if err != nil || !strings.Contains(out, "Deleted") {
+		t.Fatalf("item delete = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("item", "search", "GitHub", "--folder", "Personal", "--type", "login", "-o", "json")
+	if err != nil || !strings.Contains(out, `"GitHub"`) {
+		t.Fatalf("item search filtered = (%q, %v)", out, err)
+	}
+	privFile := filepath.Join(t.TempDir(), "id_ed25519")
+	if err := os.WriteFile(privFile, []byte(setup.priv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = setup.run("item", "create", "Temp SSH Key", "--type", "ssh", "--private-key-file", privFile, "-o", "json")
+	if err != nil || !strings.Contains(out, setup.pub) || !strings.Contains(out, "SHA256:") {
+		t.Fatalf("item create --type ssh = (%q, %v)", out, err)
+	}
+	if _, _, err = setup.run("item", "delete", "Temp SSH Key", "--permanent", "-y"); err != nil {
+		t.Fatalf("item delete --permanent -y: %v", err)
+	}
+	out, _, err = setup.run("folder", "delete", "Production", "-y")
+	if err != nil || !strings.Contains(out, "Deleted folder") {
+		t.Fatalf("folder delete = (%q, %v)", out, err)
+	}
+
+	// 10. `__complete read bw://` and `__complete read bw://GitHub/`
+	out, _, err = setup.run("__complete", "read", "bw://")
+	if err != nil || !strings.Contains(out, "bw://GitHub/") || !strings.Contains(out, "bw://Work SSH Key/") {
+		t.Fatalf("__complete read bw:// = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("__complete", "read", "bw://GitHub/")
+	if err != nil || !strings.Contains(out, "bw://GitHub/password") || !strings.Contains(out, "bw://GitHub/fields.API_TOKEN") {
+		t.Fatalf("__complete read bw://GitHub/ = (%q, %v)", out, err)
+	}
+	out, _, err = setup.run("__complete", "read", "bw://Work SSH Key/")
+	if err != nil || !strings.Contains(out, "bw://Work SSH Key/ssh.public_key") {
+		t.Fatalf("__complete read bw://Work SSH Key/ = (%q, %v)", out, err)
 	}
 }

@@ -42,16 +42,18 @@ var (
 
 // Options configures a Vault instance.
 type Options struct {
-	DefaultServerURL  string
-	DefaultRegion     string
-	AllowInsecureHTTP bool
-	LockTimeout       time.Duration
-	MaxUnlockDuration time.Duration
-	DeviceID          string
-	DeviceName        string
-	HTTPClient        *http.Client
-	Logger            *slog.Logger
-	Now               func() time.Time
+	DefaultServerURL     string
+	DefaultRegion        string
+	AllowInsecureHTTP    bool
+	LockTimeout          time.Duration
+	MaxUnlockDuration    time.Duration
+	DeviceID             string
+	DeviceName           string
+	DefaultFidoTransport string
+	DefaultFidoDevice    string
+	HTTPClient           *http.Client
+	Logger               *slog.Logger
+	Now                  func() time.Time
 }
 
 // PendingPasswordLogin holds sealed intermediate state while awaiting a 2FA challenge.
@@ -130,14 +132,16 @@ type Vault struct {
 	maxLockTimerGen   uint64
 	maxLockDeadline   time.Time
 
-	defaultServerURL  string
-	defaultRegion     string
-	allowInsecureHTTP bool
-	deviceID          string
-	deviceName        string
-	httpClient        *http.Client
-	logger            *slog.Logger
-	now               func() time.Time
+	defaultServerURL     string
+	defaultRegion        string
+	allowInsecureHTTP    bool
+	deviceID             string
+	deviceName           string
+	defaultFidoTransport string
+	defaultFidoDevice    string
+	httpClient           *http.Client
+	logger               *slog.Logger
+	now                  func() time.Time
 }
 
 // New constructs a new logged-out Vault.
@@ -159,19 +163,21 @@ func New(opts Options) *Vault {
 		region = "us"
 	}
 	return &Vault{
-		state:             bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT,
-		orgKeys:           make(map[string]*memsec.Secret),
-		encOrgKeys:        make(map[string]string),
-		lockTimeout:       opts.LockTimeout,
-		maxUnlockDuration: opts.MaxUnlockDuration,
-		defaultServerURL:  opts.DefaultServerURL,
-		defaultRegion:     region,
-		allowInsecureHTTP: opts.AllowInsecureHTTP,
-		deviceID:          opts.DeviceID,
-		deviceName:        devName,
-		httpClient:        opts.HTTPClient,
-		logger:            opts.Logger,
-		now:               nowFn,
+		state:                bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT,
+		orgKeys:              make(map[string]*memsec.Secret),
+		encOrgKeys:           make(map[string]string),
+		lockTimeout:          opts.LockTimeout,
+		maxUnlockDuration:    opts.MaxUnlockDuration,
+		defaultServerURL:     opts.DefaultServerURL,
+		defaultRegion:        region,
+		allowInsecureHTTP:    opts.AllowInsecureHTTP,
+		deviceID:             opts.DeviceID,
+		deviceName:           devName,
+		defaultFidoTransport: opts.DefaultFidoTransport,
+		defaultFidoDevice:    opts.DefaultFidoDevice,
+		httpClient:           opts.HTTPClient,
+		logger:               opts.Logger,
+		now:                  nowFn,
 	}
 }
 

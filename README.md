@@ -26,6 +26,8 @@ Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic *
    - Locks immediately on OS screen lock (`--lock-on-screen-lock`, default `true`: Linux `login1`/`ScreenSaver` D-Bus; macOS `CGSSessionScreenIsLocked`) and system suspend/wake (`--lock-on-sleep`, default `true`: Linux `PrepareForSleep` + wall-vs-monotonic clock-jump detector).
    - `SIGUSR1` immediately locks the daemon for custom screen-lock/idle hooks (`kill -USR1`).
 
+- **Read-only OpenSSH `ssh-agent` (`internal/sshagent`)**: Exposes Bitwarden Type 5 SSH keys (`CIPHER_TYPE_SSH_KEY`) over `--ssh-agent-socket` with kernel peer verification (`SO_PEERCRED` / `LOCAL_PEERCRED`), refusing `ssh-add` mutations and zeroing keys whenever locked.
+
 ## Build & Proto Generation
 
 Requires Go 1.27+ and `buf`:
@@ -39,13 +41,20 @@ make test           # go test -race -count=1 ./...
 
 ## Quick Start
 
-Start the daemon (or install [systemd user unit](docs/systemd/bitwarden-server.service) / [launchd plist](docs/launchd/com.smartcard-go.bitwarden-server.plist)):
+Start the daemon (optionally enabling the read-only SSH agent socket, or install [systemd user unit](docs/systemd/bitwarden-server.service) / [launchd plist](docs/launchd/com.smartcard-go.bitwarden-server.plist)):
 
 ```sh
-./bin/bitwarden-server serve --lock-timeout 15m --max-unlock-duration 4h
+./bin/bitwarden-server serve --lock-timeout 15m --max-unlock-duration 4h \
+  --ssh-agent-socket "$XDG_RUNTIME_DIR/bitwarden-server/ssh-agent.sock"
 ```
 
-Authenticate and query your vault from another terminal:
+Verify config, daemon socket permissions, FIDO2 devices, SSH agent, and clipboard backend:
+
+```sh
+./bin/bitwarden-client doctor
+```
+
+Authenticate and work with your vault:
 
 ```sh
 # Master password login (supports TOTP, Email, New-Device OTP, and FIDO2 WebAuthn 2FA)
@@ -54,21 +63,33 @@ Authenticate and query your vault from another terminal:
 # Passwordless FIDO2 PRF login (USB HID or NFC via smartcard-go/ctap)
 ./bin/bitwarden-client login --method fido
 
-# List, search, and read items (table, -o json, or -o yaml)
-./bin/bitwarden-client item list --type login
-./bin/bitwarden-client item get "GitHub" -o yaml
-./bin/bitwarden-client item get "GitHub" -f password --raw
-./bin/bitwarden-client item field "GitHub" card.number
+# Read items, fields, shortcuts, and bw:// URIs (table, -o json, -o yaml, --copy, --auto-unlock)
+./bin/bitwarden-client item ls --type login
+./bin/bitwarden-client get "GitHub" -o yaml
+./bin/bitwarden-client read "bw://GitHub/password" --raw
+./bin/bitwarden-client item pw "GitHub" --copy        # auto-clears after --copy-ttl (default 30s)
 ./bin/bitwarden-client item totp "GitHub"
 
-# Enable live item/field shell completion (bash, zsh, or fish)
+# Inject secrets into child processes (with automatic [REDACTED] stdout/stderr masking)
+DATABASE_URL="bw://Prod DB/password" ./bin/bitwarden-client run --env-file .env.bw -- ./my-app
+
+# Manage items and folders cleanly
+./bin/bitwarden-client folder create Production
+./bin/bitwarden-client item create "Prod DB" --folder Production --username pgadmin --generate
+./bin/bitwarden-client item edit "Prod DB" --generate
+./bin/bitwarden-client gen --passphrase -w 6 --capitalize -c
+
+# Read-only Git HTTPS credential helper & OpenSSH agent integration
+git config --global credential.helper 'bitwarden-client git-credential'
+export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/bitwarden-server/ssh-agent.sock"
+ssh-add -L
+
+# Enable live item/field & bw:// shell completion (bash, zsh, or fish)
 source <(./bin/bitwarden-client completion zsh)
 
-# Lock & unlock offline (with password or FIDO2 PRF)
+# Lock, unlock offline (password or FIDO2 PRF), and purge
 ./bin/bitwarden-client lock
 ./bin/bitwarden-client unlock --method fido
-
-# Purge everything from server memory
 ./bin/bitwarden-client logout
 ```
 

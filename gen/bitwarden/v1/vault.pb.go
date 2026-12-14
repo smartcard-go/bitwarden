@@ -519,6 +519,446 @@ func (x *ListFoldersResponse) GetFolders() []*Folder {
 	return nil
 }
 
+type CreateItemRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Item          *ItemDetail            `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateItemRequest) Reset() {
+	*x = CreateItemRequest{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateItemRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateItemRequest) ProtoMessage() {}
+
+func (x *CreateItemRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateItemRequest.ProtoReflect.Descriptor instead.
+func (*CreateItemRequest) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CreateItemRequest) GetItem() *ItemDetail {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+type CreateItemResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Item          *ItemDetail            `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateItemResponse) Reset() {
+	*x = CreateItemResponse{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateItemResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateItemResponse) ProtoMessage() {}
+
+func (x *CreateItemResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateItemResponse.ProtoReflect.Descriptor instead.
+func (*CreateItemResponse) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *CreateItemResponse) GetItem() *ItemDetail {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+type EditItemRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	Item          *ItemDetail            `protobuf:"bytes,2,opt,name=item,proto3" json:"item,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EditItemRequest) Reset() {
+	*x = EditItemRequest{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EditItemRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EditItemRequest) ProtoMessage() {}
+
+func (x *EditItemRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EditItemRequest.ProtoReflect.Descriptor instead.
+func (*EditItemRequest) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *EditItemRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *EditItemRequest) GetItem() *ItemDetail {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+type EditItemResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Item          *ItemDetail            `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EditItemResponse) Reset() {
+	*x = EditItemResponse{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EditItemResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EditItemResponse) ProtoMessage() {}
+
+func (x *EditItemResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EditItemResponse.ProtoReflect.Descriptor instead.
+func (*EditItemResponse) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *EditItemResponse) GetItem() *ItemDetail {
+	if x != nil {
+		return x.Item
+	}
+	return nil
+}
+
+type DeleteItemRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	Permanent     bool                   `protobuf:"varint,2,opt,name=permanent,proto3" json:"permanent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteItemRequest) Reset() {
+	*x = DeleteItemRequest{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteItemRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteItemRequest) ProtoMessage() {}
+
+func (x *DeleteItemRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteItemRequest.ProtoReflect.Descriptor instead.
+func (*DeleteItemRequest) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *DeleteItemRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *DeleteItemRequest) GetPermanent() bool {
+	if x != nil {
+		return x.Permanent
+	}
+	return false
+}
+
+type DeleteItemResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteItemResponse) Reset() {
+	*x = DeleteItemResponse{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteItemResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteItemResponse) ProtoMessage() {}
+
+func (x *DeleteItemResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteItemResponse.ProtoReflect.Descriptor instead.
+func (*DeleteItemResponse) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{15}
+}
+
+type CreateFolderRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateFolderRequest) Reset() {
+	*x = CreateFolderRequest{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateFolderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateFolderRequest) ProtoMessage() {}
+
+func (x *CreateFolderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateFolderRequest.ProtoReflect.Descriptor instead.
+func (*CreateFolderRequest) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CreateFolderRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type CreateFolderResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Folder        *Folder                `protobuf:"bytes,1,opt,name=folder,proto3" json:"folder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateFolderResponse) Reset() {
+	*x = CreateFolderResponse{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateFolderResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateFolderResponse) ProtoMessage() {}
+
+func (x *CreateFolderResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateFolderResponse.ProtoReflect.Descriptor instead.
+func (*CreateFolderResponse) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *CreateFolderResponse) GetFolder() *Folder {
+	if x != nil {
+		return x.Folder
+	}
+	return nil
+}
+
+type DeleteFolderRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteFolderRequest) Reset() {
+	*x = DeleteFolderRequest{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteFolderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteFolderRequest) ProtoMessage() {}
+
+func (x *DeleteFolderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteFolderRequest.ProtoReflect.Descriptor instead.
+func (*DeleteFolderRequest) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *DeleteFolderRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+type DeleteFolderResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteFolderResponse) Reset() {
+	*x = DeleteFolderResponse{}
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteFolderResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteFolderResponse) ProtoMessage() {}
+
+func (x *DeleteFolderResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_vault_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteFolderResponse.ProtoReflect.Descriptor instead.
+func (*DeleteFolderResponse) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_vault_proto_rawDescGZIP(), []int{19}
+}
+
 var File_bitwarden_v1_vault_proto protoreflect.FileDescriptor
 
 const file_bitwarden_v1_vault_proto_rawDesc = "" +
@@ -552,13 +992,40 @@ const file_bitwarden_v1_vault_proto_rawDesc = "" +
 	"\x16totp_remaining_seconds\x18\x03 \x01(\x05R\x14totpRemainingSeconds\"\x14\n" +
 	"\x12ListFoldersRequest\"E\n" +
 	"\x13ListFoldersResponse\x12.\n" +
-	"\afolders\x18\x01 \x03(\v2\x14.bitwarden.v1.FolderR\afolders2\xa2\x03\n" +
+	"\afolders\x18\x01 \x03(\v2\x14.bitwarden.v1.FolderR\afolders\"I\n" +
+	"\x11CreateItemRequest\x124\n" +
+	"\x04item\x18\x01 \x01(\v2\x18.bitwarden.v1.ItemDetailB\x06\xbaH\x03\xc8\x01\x01R\x04item\"B\n" +
+	"\x12CreateItemResponse\x12,\n" +
+	"\x04item\x18\x01 \x01(\v2\x18.bitwarden.v1.ItemDetailR\x04item\"f\n" +
+	"\x0fEditItemRequest\x12\x1d\n" +
+	"\x05query\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x05query\x124\n" +
+	"\x04item\x18\x02 \x01(\v2\x18.bitwarden.v1.ItemDetailB\x06\xbaH\x03\xc8\x01\x01R\x04item\"@\n" +
+	"\x10EditItemResponse\x12,\n" +
+	"\x04item\x18\x01 \x01(\v2\x18.bitwarden.v1.ItemDetailR\x04item\"P\n" +
+	"\x11DeleteItemRequest\x12\x1d\n" +
+	"\x05query\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x05query\x12\x1c\n" +
+	"\tpermanent\x18\x02 \x01(\bR\tpermanent\"\x14\n" +
+	"\x12DeleteItemResponse\"2\n" +
+	"\x13CreateFolderRequest\x12\x1b\n" +
+	"\x04name\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04name\"D\n" +
+	"\x14CreateFolderResponse\x12,\n" +
+	"\x06folder\x18\x01 \x01(\v2\x14.bitwarden.v1.FolderR\x06folder\"4\n" +
+	"\x13DeleteFolderRequest\x12\x1d\n" +
+	"\x05query\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x05query\"\x16\n" +
+	"\x14DeleteFolderResponse2\xbd\x06\n" +
 	"\fVaultService\x12=\n" +
 	"\x04Sync\x12\x19.bitwarden.v1.SyncRequest\x1a\x1a.bitwarden.v1.SyncResponse\x12Q\n" +
 	"\tListItems\x12\x1e.bitwarden.v1.ListItemsRequest\x1a\x1f.bitwarden.v1.ListItemsResponse\"\x03\x90\x02\x01\x12K\n" +
 	"\aGetItem\x12\x1c.bitwarden.v1.GetItemRequest\x1a\x1d.bitwarden.v1.GetItemResponse\"\x03\x90\x02\x01\x12Z\n" +
 	"\fGetItemField\x12!.bitwarden.v1.GetItemFieldRequest\x1a\".bitwarden.v1.GetItemFieldResponse\"\x03\x90\x02\x01\x12W\n" +
-	"\vListFolders\x12 .bitwarden.v1.ListFoldersRequest\x1a!.bitwarden.v1.ListFoldersResponse\"\x03\x90\x02\x01B\xaf\x01\n" +
+	"\vListFolders\x12 .bitwarden.v1.ListFoldersRequest\x1a!.bitwarden.v1.ListFoldersResponse\"\x03\x90\x02\x01\x12O\n" +
+	"\n" +
+	"CreateItem\x12\x1f.bitwarden.v1.CreateItemRequest\x1a .bitwarden.v1.CreateItemResponse\x12I\n" +
+	"\bEditItem\x12\x1d.bitwarden.v1.EditItemRequest\x1a\x1e.bitwarden.v1.EditItemResponse\x12O\n" +
+	"\n" +
+	"DeleteItem\x12\x1f.bitwarden.v1.DeleteItemRequest\x1a .bitwarden.v1.DeleteItemResponse\x12U\n" +
+	"\fCreateFolder\x12!.bitwarden.v1.CreateFolderRequest\x1a\".bitwarden.v1.CreateFolderResponse\x12U\n" +
+	"\fDeleteFolder\x12!.bitwarden.v1.DeleteFolderRequest\x1a\".bitwarden.v1.DeleteFolderResponseB\xaf\x01\n" +
 	"\x10com.bitwarden.v1B\n" +
 	"VaultProtoP\x01Z>github.com/smartcard-go/bitwarden/gen/bitwarden/v1;bitwardenv1\xa2\x02\x03BXX\xaa\x02\fBitwarden.V1\xca\x02\fBitwarden\\V1\xe2\x02\x18Bitwarden\\V1\\GPBMetadata\xea\x02\rBitwarden::V1b\x06proto3"
 
@@ -574,7 +1041,7 @@ func file_bitwarden_v1_vault_proto_rawDescGZIP() []byte {
 	return file_bitwarden_v1_vault_proto_rawDescData
 }
 
-var file_bitwarden_v1_vault_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_bitwarden_v1_vault_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_bitwarden_v1_vault_proto_goTypes = []any{
 	(*SyncRequest)(nil),           // 0: bitwarden.v1.SyncRequest
 	(*SyncResponse)(nil),          // 1: bitwarden.v1.SyncResponse
@@ -586,33 +1053,58 @@ var file_bitwarden_v1_vault_proto_goTypes = []any{
 	(*GetItemFieldResponse)(nil),  // 7: bitwarden.v1.GetItemFieldResponse
 	(*ListFoldersRequest)(nil),    // 8: bitwarden.v1.ListFoldersRequest
 	(*ListFoldersResponse)(nil),   // 9: bitwarden.v1.ListFoldersResponse
-	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
-	(CipherType)(0),               // 11: bitwarden.v1.CipherType
-	(*ItemSummary)(nil),           // 12: bitwarden.v1.ItemSummary
-	(*ItemDetail)(nil),            // 13: bitwarden.v1.ItemDetail
-	(*Folder)(nil),                // 14: bitwarden.v1.Folder
+	(*CreateItemRequest)(nil),     // 10: bitwarden.v1.CreateItemRequest
+	(*CreateItemResponse)(nil),    // 11: bitwarden.v1.CreateItemResponse
+	(*EditItemRequest)(nil),       // 12: bitwarden.v1.EditItemRequest
+	(*EditItemResponse)(nil),      // 13: bitwarden.v1.EditItemResponse
+	(*DeleteItemRequest)(nil),     // 14: bitwarden.v1.DeleteItemRequest
+	(*DeleteItemResponse)(nil),    // 15: bitwarden.v1.DeleteItemResponse
+	(*CreateFolderRequest)(nil),   // 16: bitwarden.v1.CreateFolderRequest
+	(*CreateFolderResponse)(nil),  // 17: bitwarden.v1.CreateFolderResponse
+	(*DeleteFolderRequest)(nil),   // 18: bitwarden.v1.DeleteFolderRequest
+	(*DeleteFolderResponse)(nil),  // 19: bitwarden.v1.DeleteFolderResponse
+	(*timestamppb.Timestamp)(nil), // 20: google.protobuf.Timestamp
+	(CipherType)(0),               // 21: bitwarden.v1.CipherType
+	(*ItemSummary)(nil),           // 22: bitwarden.v1.ItemSummary
+	(*ItemDetail)(nil),            // 23: bitwarden.v1.ItemDetail
+	(*Folder)(nil),                // 24: bitwarden.v1.Folder
 }
 var file_bitwarden_v1_vault_proto_depIdxs = []int32{
-	10, // 0: bitwarden.v1.SyncResponse.last_sync:type_name -> google.protobuf.Timestamp
-	11, // 1: bitwarden.v1.ListItemsRequest.type:type_name -> bitwarden.v1.CipherType
-	12, // 2: bitwarden.v1.ListItemsResponse.items:type_name -> bitwarden.v1.ItemSummary
-	13, // 3: bitwarden.v1.GetItemResponse.item:type_name -> bitwarden.v1.ItemDetail
-	14, // 4: bitwarden.v1.ListFoldersResponse.folders:type_name -> bitwarden.v1.Folder
-	0,  // 5: bitwarden.v1.VaultService.Sync:input_type -> bitwarden.v1.SyncRequest
-	2,  // 6: bitwarden.v1.VaultService.ListItems:input_type -> bitwarden.v1.ListItemsRequest
-	4,  // 7: bitwarden.v1.VaultService.GetItem:input_type -> bitwarden.v1.GetItemRequest
-	6,  // 8: bitwarden.v1.VaultService.GetItemField:input_type -> bitwarden.v1.GetItemFieldRequest
-	8,  // 9: bitwarden.v1.VaultService.ListFolders:input_type -> bitwarden.v1.ListFoldersRequest
-	1,  // 10: bitwarden.v1.VaultService.Sync:output_type -> bitwarden.v1.SyncResponse
-	3,  // 11: bitwarden.v1.VaultService.ListItems:output_type -> bitwarden.v1.ListItemsResponse
-	5,  // 12: bitwarden.v1.VaultService.GetItem:output_type -> bitwarden.v1.GetItemResponse
-	7,  // 13: bitwarden.v1.VaultService.GetItemField:output_type -> bitwarden.v1.GetItemFieldResponse
-	9,  // 14: bitwarden.v1.VaultService.ListFolders:output_type -> bitwarden.v1.ListFoldersResponse
-	10, // [10:15] is the sub-list for method output_type
-	5,  // [5:10] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	20, // 0: bitwarden.v1.SyncResponse.last_sync:type_name -> google.protobuf.Timestamp
+	21, // 1: bitwarden.v1.ListItemsRequest.type:type_name -> bitwarden.v1.CipherType
+	22, // 2: bitwarden.v1.ListItemsResponse.items:type_name -> bitwarden.v1.ItemSummary
+	23, // 3: bitwarden.v1.GetItemResponse.item:type_name -> bitwarden.v1.ItemDetail
+	24, // 4: bitwarden.v1.ListFoldersResponse.folders:type_name -> bitwarden.v1.Folder
+	23, // 5: bitwarden.v1.CreateItemRequest.item:type_name -> bitwarden.v1.ItemDetail
+	23, // 6: bitwarden.v1.CreateItemResponse.item:type_name -> bitwarden.v1.ItemDetail
+	23, // 7: bitwarden.v1.EditItemRequest.item:type_name -> bitwarden.v1.ItemDetail
+	23, // 8: bitwarden.v1.EditItemResponse.item:type_name -> bitwarden.v1.ItemDetail
+	24, // 9: bitwarden.v1.CreateFolderResponse.folder:type_name -> bitwarden.v1.Folder
+	0,  // 10: bitwarden.v1.VaultService.Sync:input_type -> bitwarden.v1.SyncRequest
+	2,  // 11: bitwarden.v1.VaultService.ListItems:input_type -> bitwarden.v1.ListItemsRequest
+	4,  // 12: bitwarden.v1.VaultService.GetItem:input_type -> bitwarden.v1.GetItemRequest
+	6,  // 13: bitwarden.v1.VaultService.GetItemField:input_type -> bitwarden.v1.GetItemFieldRequest
+	8,  // 14: bitwarden.v1.VaultService.ListFolders:input_type -> bitwarden.v1.ListFoldersRequest
+	10, // 15: bitwarden.v1.VaultService.CreateItem:input_type -> bitwarden.v1.CreateItemRequest
+	12, // 16: bitwarden.v1.VaultService.EditItem:input_type -> bitwarden.v1.EditItemRequest
+	14, // 17: bitwarden.v1.VaultService.DeleteItem:input_type -> bitwarden.v1.DeleteItemRequest
+	16, // 18: bitwarden.v1.VaultService.CreateFolder:input_type -> bitwarden.v1.CreateFolderRequest
+	18, // 19: bitwarden.v1.VaultService.DeleteFolder:input_type -> bitwarden.v1.DeleteFolderRequest
+	1,  // 20: bitwarden.v1.VaultService.Sync:output_type -> bitwarden.v1.SyncResponse
+	3,  // 21: bitwarden.v1.VaultService.ListItems:output_type -> bitwarden.v1.ListItemsResponse
+	5,  // 22: bitwarden.v1.VaultService.GetItem:output_type -> bitwarden.v1.GetItemResponse
+	7,  // 23: bitwarden.v1.VaultService.GetItemField:output_type -> bitwarden.v1.GetItemFieldResponse
+	9,  // 24: bitwarden.v1.VaultService.ListFolders:output_type -> bitwarden.v1.ListFoldersResponse
+	11, // 25: bitwarden.v1.VaultService.CreateItem:output_type -> bitwarden.v1.CreateItemResponse
+	13, // 26: bitwarden.v1.VaultService.EditItem:output_type -> bitwarden.v1.EditItemResponse
+	15, // 27: bitwarden.v1.VaultService.DeleteItem:output_type -> bitwarden.v1.DeleteItemResponse
+	17, // 28: bitwarden.v1.VaultService.CreateFolder:output_type -> bitwarden.v1.CreateFolderResponse
+	19, // 29: bitwarden.v1.VaultService.DeleteFolder:output_type -> bitwarden.v1.DeleteFolderResponse
+	20, // [20:30] is the sub-list for method output_type
+	10, // [10:20] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_bitwarden_v1_vault_proto_init() }
@@ -627,7 +1119,7 @@ func file_bitwarden_v1_vault_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bitwarden_v1_vault_proto_rawDesc), len(file_bitwarden_v1_vault_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

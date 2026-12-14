@@ -4,6 +4,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -84,6 +85,7 @@ type ServerConfig struct {
 	LockTimeout       time.Duration
 	MaxUnlockDuration time.Duration
 	MaxUnlockAttempts int
+	MaxFileSizeMB     int
 	SyncInterval      time.Duration
 	LockOnScreenLock  bool
 	LockOnSleep       bool
@@ -141,6 +143,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		"lock-timeout":        "15m",
 		"max-unlock-duration": "0s",
 		"max-unlock-attempts": 5,
+		"max-file-size-mb":    100,
 		"sync-interval":       "5m",
 		"lock-on-screen-lock": true,
 		"lock-on-sleep":       true,
@@ -169,6 +172,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		LockTimeout:       resolveDuration(v, cmd, "lock-timeout", 15*time.Minute, "server.lock-timeout", "lock-timeout"),
 		MaxUnlockDuration: resolveDuration(v, cmd, "max-unlock-duration", 0, "server.max-unlock-duration", "max-unlock-duration"),
 		MaxUnlockAttempts: resolveInt(v, cmd, "max-unlock-attempts", 5, "server.max-unlock-attempts", "max-unlock-attempts"),
+		MaxFileSizeMB:     resolveInt(v, cmd, "max-file-size-mb", 100, "server.max-file-size-mb", "max-file-size-mb"),
 		SyncInterval:      resolveDuration(v, cmd, "sync-interval", 5*time.Minute, "server.sync-interval", "sync-interval"),
 		LockOnScreenLock:  resolveBool(v, cmd, "lock-on-screen-lock", "server.lock-on-screen-lock", "lock-on-screen-lock"),
 		LockOnSleep:       resolveBool(v, cmd, "lock-on-sleep", "server.lock-on-sleep", "lock-on-sleep"),
@@ -180,6 +184,9 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		FidoDevice:        resolveString(v, cmd, "fido-device", "server.fido-device", "fido-device"),
 		SSHAgentSocket:    resolveString(v, cmd, "ssh-agent-socket", "server.ssh-agent-socket", "ssh-agent-socket"),
 		SSHAgentConfirm:   resolveBool(v, cmd, "ssh-agent-confirm", "server.ssh-agent-confirm", "ssh-agent-confirm"),
+	}
+	if cfg.MaxFileSizeMB <= 0 {
+		return ServerConfig{}, fmt.Errorf("config: server.max-file-size-mb must be > 0 (got %d)", cfg.MaxFileSizeMB)
 	}
 	return cfg, nil
 }

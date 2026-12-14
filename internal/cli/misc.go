@@ -107,6 +107,22 @@ func (a *App) wireCompletions(root *cobra.Command) {
 	}
 	a.wireItemCompletions(root)
 	a.wireFolderOrgTrashCompletions(root)
+	a.wireAttachmentCompletions(root)
+}
+
+func (a *App) wireAttachmentCompletions(root *cobra.Command) {
+	if listCmd, _, err := root.Find([]string{"attachment", "list"}); err == nil && listCmd != nil {
+		listCmd.ValidArgsFunction = a.completeItems()
+	}
+	if upCmd, _, err := root.Find([]string{"attachment", "upload"}); err == nil && upCmd != nil {
+		upCmd.ValidArgsFunction = a.completeAttachmentArgs(true)
+	}
+	if dlCmd, _, err := root.Find([]string{"attachment", "download"}); err == nil && dlCmd != nil {
+		dlCmd.ValidArgsFunction = a.completeAttachmentArgs(false)
+	}
+	if delCmd, _, err := root.Find([]string{"attachment", "delete"}); err == nil && delCmd != nil {
+		delCmd.ValidArgsFunction = a.completeAttachmentArgs(false)
+	}
 }
 
 func (a *App) wireItemCompletions(root *cobra.Command) {
@@ -272,6 +288,20 @@ func attachExamples(root *cobra.Command) {
 			"bitwarden-client item delete \"Prod DB\"\n" +
 			"# Permanently delete without confirmation prompt\n" +
 			"bitwarden-client item delete \"Prod DB\" --permanent -y",
+		"attachment": "bitwarden-client attachment list \"Prod DB\"\n" +
+			"bitwarden-client attachment upload \"Prod DB\" ./ca.pem\n" +
+			"bitwarden-client attachment download \"Prod DB\" ca.pem --out ./ca.pem\n" +
+			"bitwarden-client attachment delete \"Prod DB\" ca.pem -y",
+		"attachment list": "bitwarden-client attachment list \"Prod DB\"\n" +
+			"bitwarden-client attachment list \"Prod DB\" -o json",
+		"attachment upload": "bitwarden-client attachment upload \"Prod DB\" ./ca.pem\n" +
+			"bitwarden-client attachment upload \"Prod DB\" ./bundle.pem --name tls-bundle.pem",
+		"attachment download": "# Save to sanitized attachment filename in cwd (mode 0600, no overwrite)\n" +
+			"bitwarden-client attachment download \"Prod DB\" ca.pem\n" +
+			"# Stream decrypted bytes to stdout\n" +
+			"bitwarden-client attachment download \"Prod DB\" ca.pem --out -",
+		"attachment delete": "bitwarden-client attachment delete \"Prod DB\" ca.pem\n" +
+			"bitwarden-client attachment delete \"Prod DB\" ca.pem -y",
 		"trash": "bitwarden-client trash list\n" +
 			"bitwarden-client trash restore \"Prod DB\"\n" +
 			"bitwarden-client trash delete \"Prod DB\" -y\n" +

@@ -337,6 +337,71 @@ type Fido2CredentialAPI struct {
 	CreationDate    string `json:"CreationDate"`
 }
 
+// FlexSize parses Bitwarden size fields encoded as either JSON strings or numbers.
+type FlexSize int64
+
+// MarshalJSON encodes FlexSize as a decimal string matching Bitwarden's REST API.
+func (s FlexSize) MarshalJSON() ([]byte, error) {
+	return []byte(`"` + strconv.FormatInt(int64(s), 10) + `"`), nil
+}
+
+// UnmarshalJSON parses FlexSize from either a JSON string or integer literal.
+func (s *FlexSize) UnmarshalJSON(data []byte) error {
+	raw := strings.TrimSpace(string(data))
+	if raw == "" || raw == "null" || raw == `""` {
+		*s = 0
+		return nil
+	}
+	if strings.HasPrefix(raw, `"`) && strings.HasSuffix(raw, `"`) {
+		unq, err := strconv.Unquote(raw)
+		if err != nil {
+			return err
+		}
+		raw = strings.TrimSpace(unq)
+		if raw == "" {
+			*s = 0
+			return nil
+		}
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = FlexSize(v)
+	return nil
+}
+
+// AttachmentAPI represents an encrypted file attachment on a Bitwarden cipher.
+type AttachmentAPI struct {
+	ID       string   `json:"Id"`
+	URL      string   `json:"Url"`
+	FileName string   `json:"FileName"`
+	Size     FlexSize `json:"Size"`
+	SizeName string   `json:"SizeName"`
+	Key      string   `json:"Key"`
+}
+
+// AttachmentShareEntry re-encrypts attachment metadata during PUT /api/ciphers/{id}/share.
+type AttachmentShareEntry struct {
+	FileName string `json:"FileName"`
+	Key      string `json:"Key"`
+}
+
+// AttachmentV2Request represents POST /api/ciphers/{id}/attachment/v2.
+type AttachmentV2Request struct {
+	Key      string `json:"Key"`
+	FileName string `json:"FileName"`
+	FileSize int64  `json:"FileSize"`
+}
+
+// AttachmentV2Response represents the two-phase upload response from /attachment/v2.
+type AttachmentV2Response struct {
+	AttachmentID   string          `json:"AttachmentId"`
+	URL            string          `json:"Url"`
+	FileUploadType int             `json:"FileUploadType"`
+	CipherResponse *CipherResponse `json:"CipherResponse"`
+}
+
 // CipherResponse represents an encrypted cipher returned by /api/sync.
 type CipherResponse struct {
 	ID              string               `json:"Id"`
@@ -358,6 +423,7 @@ type CipherResponse struct {
 	SSHKey          *SSHKeyAPI           `json:"SshKey"`
 	Fields          []FieldAPI           `json:"Fields"`
 	PasswordHistory []PasswordHistoryAPI `json:"PasswordHistory"`
+	Attachments     []AttachmentAPI      `json:"Attachments"`
 }
 
 // LoginAPI holds encrypted Login cipher fields.
@@ -429,21 +495,22 @@ type FieldAPI struct {
 
 // CipherRequest represents a Bitwarden create or update cipher payload.
 type CipherRequest struct {
-	Type            int                  `json:"Type"`
-	FolderID        *string              `json:"FolderId"`
-	OrganizationID  *string              `json:"OrganizationId,omitempty"`
-	Name            string               `json:"Name"`
-	Notes           *string              `json:"Notes"`
-	Key             *string              `json:"Key,omitempty"`
-	Favorite        bool                 `json:"Favorite"`
-	Reprompt        int                  `json:"Reprompt"`
-	Login           *LoginAPI            `json:"Login,omitempty"`
-	SecureNote      *SecureNoteAPI       `json:"SecureNote,omitempty"`
-	Card            *CardAPI             `json:"Card,omitempty"`
-	Identity        *IdentityAPI         `json:"Identity,omitempty"`
-	SSHKey          *SSHKeyAPI           `json:"SshKey,omitempty"`
-	Fields          []FieldAPI           `json:"Fields,omitempty"`
-	PasswordHistory []PasswordHistoryAPI `json:"PasswordHistory,omitempty"`
+	Type            int                             `json:"Type"`
+	FolderID        *string                         `json:"FolderId"`
+	OrganizationID  *string                         `json:"OrganizationId,omitempty"`
+	Name            string                          `json:"Name"`
+	Notes           *string                         `json:"Notes"`
+	Key             *string                         `json:"Key,omitempty"`
+	Favorite        bool                            `json:"Favorite"`
+	Reprompt        int                             `json:"Reprompt"`
+	Login           *LoginAPI                       `json:"Login,omitempty"`
+	SecureNote      *SecureNoteAPI                  `json:"SecureNote,omitempty"`
+	Card            *CardAPI                        `json:"Card,omitempty"`
+	Identity        *IdentityAPI                    `json:"Identity,omitempty"`
+	SSHKey          *SSHKeyAPI                      `json:"SshKey,omitempty"`
+	Fields          []FieldAPI                      `json:"Fields,omitempty"`
+	PasswordHistory []PasswordHistoryAPI            `json:"PasswordHistory,omitempty"`
+	Attachments2    map[string]AttachmentShareEntry `json:"Attachments2,omitempty"`
 }
 
 // CipherCreateOrgRequest represents POST /api/ciphers/create for creating a cipher in an organization.

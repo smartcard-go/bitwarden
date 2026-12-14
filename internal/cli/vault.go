@@ -93,6 +93,7 @@ type itemDetailJSON struct {
 	SSHKey           *sshKeyDetailJSON         `json:"ssh_key,omitempty" yaml:"ssh_key,omitempty"`
 	Fields           []customFieldJSON         `json:"fields,omitempty" yaml:"fields,omitempty"`
 	PasswordHistory  []passwordHistoryItemJSON `json:"password_history,omitempty" yaml:"password_history,omitempty"`
+	Attachments      []attachmentJSON          `json:"attachments,omitempty" yaml:"attachments,omitempty"`
 	RevisionDate     string                    `json:"revision_date,omitempty" yaml:"revision_date,omitempty"`
 }
 
@@ -349,6 +350,12 @@ func (a *App) renderItemDetail(it *bitwardenv1.ItemDetail, showPassword bool) er
 	if len(it.PasswordHistory) > 0 {
 		s.Row("Password history", strconv.Itoa(len(it.PasswordHistory)))
 	}
+	if len(it.Attachments) > 0 {
+		s.Section("Attachments")
+		for _, att := range it.Attachments {
+			s.Row(att.FileName, formatAttSize(att)+" ("+att.Id+")")
+		}
+	}
 	return s.Flush()
 }
 
@@ -403,6 +410,14 @@ func buildItemDetailJSON(it *bitwardenv1.ItemDetail) itemDetailJSON {
 		out.PasswordHistory = append(out.PasswordHistory, passwordHistoryItemJSON{
 			Password:     h.Password,
 			LastUsedDate: h.LastUsedDate,
+		})
+	}
+	for _, att := range it.Attachments {
+		out.Attachments = append(out.Attachments, attachmentJSON{
+			ID:       att.Id,
+			FileName: att.FileName,
+			Size:     att.Size,
+			SizeName: att.SizeName,
 		})
 	}
 	return out

@@ -882,6 +882,7 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 		ciphers = out
 		w.WriteHeader(http.StatusOK)
 	})
+	registerDevAttachmentRoutes(mux, &mu, &ciphers)
 
 	hs := httptest.NewServer(mux)
 	t.Cleanup(hs.Close)
@@ -976,6 +977,105 @@ func devCipherResponseFromReq(id string, req *bwapi.CipherRequest, cols []string
 		Fields:          append([]bwapi.FieldAPI(nil), req.Fields...),
 		PasswordHistory: append([]bwapi.PasswordHistoryAPI(nil), req.PasswordHistory...),
 	}
+}
+
+func registerDevAttachmentRoutes(mux *http.ServeMux, mu *sync.Mutex, ciphers *[]bwapi.CipherResponse) {
+	blobs := make(map[string][]byte)
+	atts := make(map[string]bwapi.AttachmentAPI)
+	nextID := 0
+
+	mux.HandleFunc("POST /api/ciphers/{id}/attachment/v2", func(w http.ResponseWriter, r *http.Request) {
+		cid := r.PathValue("id")
+		var req bwapi.AttachmentV2Request
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		nextID++
+		attID := fmt.Sprintf("att-%d", nextID)
+		entry := bwapi.AttachmentAPI{
+			ID:       attID,
+			URL:      "/api/ciphers/" + cid + "/attachment/" + attID,
+			FileName: req.FileName,
+			Size:     bwapi.FlexSize(req.FileSize),
+			Key:      req.Key,
+		}
+		atts[attID] = entry
+		for i := range *ciphers {
+			if (*ciphers)[i].ID == cid {
+				(*ciphers)[i].Attachments = append((*ciphers)[i].Attachments, entry)
+				resp := (*ciphers)[i]
+				_ = json.MarshalWrite(w, bwapi.AttachmentV2Response{
+					AttachmentID:   attID,
+					URL:            entry.URL,
+					FileUploadType: 0,
+					CipherResponse: &resp,
+				})
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("POST /api/ciphers/{id}/attachment/{attId}", func(w http.ResponseWriter, r *http.Request) {
+		attID := r.PathValue("attId")
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		part, err := mr.NextPart()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		blobs[attID] = data
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("GET /api/ciphers/{id}/attachment/{attId}", func(w http.ResponseWriter, r *http.Request) {
+		attID := r.PathValue("attId")
+		mu.Lock()
+		entry, ok := atts[attID]
+		data := blobs[attID]
+		mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Accept") == "application/json" {
+			_ = json.MarshalWrite(w, entry)
+			return
+		}
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("DELETE /api/ciphers/{id}/attachment/{attId}", func(w http.ResponseWriter, r *http.Request) {
+		cid := r.PathValue("id")
+		attID := r.PathValue("attId")
+		mu.Lock()
+		defer mu.Unlock()
+		delete(atts, attID)
+		delete(blobs, attID)
+		for i := range *ciphers {
+			if (*ciphers)[i].ID == cid {
+				kept := (*ciphers)[i].Attachments[:0]
+				for _, a := range (*ciphers)[i].Attachments {
+					if a.ID != attID {
+						kept = append(kept, a)
+					}
+				}
+				(*ciphers)[i].Attachments = kept
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 }
 
 func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {

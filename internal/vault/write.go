@@ -266,19 +266,20 @@ func (v *Vault) ShareItem(ctx context.Context, query, orgQuery string, collectio
 		detail *bitwardenv1.ItemDetail
 		hist   []bwapi.PasswordHistoryAPI
 		fido2  []bwapi.Fido2CredentialAPI
+		atts   []plainAttachmentShare
 	}
 	payload, err := v.WithSymKey("", func(userKey *bwcrypto.SymKey) (decryptedSharePayload, error) {
-		detail, plainHist, plainFido2, derr := decryptCipherForReencrypt(&existing, userKey)
+		detail, plainHist, plainFido2, plainAtts, derr := decryptCipherForReencrypt(&existing, userKey)
 		if derr != nil {
 			return decryptedSharePayload{}, derr
 		}
-		return decryptedSharePayload{detail: detail, hist: plainHist, fido2: plainFido2}, nil
+		return decryptedSharePayload{detail: detail, hist: plainHist, fido2: plainFido2, atts: plainAtts}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	detail, plainHist, plainFido2 := payload.detail, payload.hist, payload.fido2
-	defer wipeReencryptSecrets(detail, plainHist, plainFido2)
+	detail, plainHist, plainFido2, plainAtts := payload.detail, payload.hist, payload.fido2, payload.atts
+	defer wipeReencryptSecrets(detail, plainHist, plainFido2, plainAtts)
 
 	detail.OrganizationId = orgID
 	req, err := v.WithSymKey(orgID, func(orgKey *bwcrypto.SymKey) (*bwapi.CipherRequest, error) {
@@ -290,7 +291,18 @@ func (v *Vault) ShareItem(ctx context.Context, query, orgQuery string, collectio
 		if ferr != nil {
 			return nil, ferr
 		}
-		return encryptCipherRequest(detail, existing.FolderID, "", orgKey, encHist, encFido2)
+		creq, cerr := encryptCipherRequest(detail, existing.FolderID, "", orgKey, encHist, encFido2)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if len(plainAtts) > 0 {
+			encAtts, aerr := encryptAttachmentsForShare(plainAtts, orgKey)
+			if aerr != nil {
+				return nil, aerr
+			}
+			creq.Attachments2 = encAtts
+		}
+		return creq, nil
 	})
 	if err != nil {
 		return nil, err
@@ -677,17 +689,23 @@ func buildUpdatedPasswordHistory(
 	return out
 }
 
+type plainAttachmentShare struct {
+	id       string
+	fileName string
+	rawKey   []byte
+}
+
 func decryptCipherForReencrypt(
 	c *bwapi.CipherResponse,
 	baseKey *bwcrypto.SymKey,
-) (*bitwardenv1.ItemDetail, []bwapi.PasswordHistoryAPI, []bwapi.Fido2CredentialAPI, error) {
+) (*bitwardenv1.ItemDetail, []bwapi.PasswordHistoryAPI, []bwapi.Fido2CredentialAPI, []plainAttachmentShare, error) {
 	detail, err := decryptCipherDetail(c, baseKey)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	effKey, cleanup, err := resolveCipherKey(c, baseKey)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	defer cleanup()
 
@@ -695,7 +713,7 @@ func decryptCipherForReencrypt(
 	for _, h := range c.PasswordHistory {
 		pw, derr := bwcrypto.DecryptString(h.Password, effKey)
 		if derr != nil {
-			return nil, nil, nil, derr
+			return nil, nil, nil, nil, derr
 		}
 		plainHist = append(plainHist, bwapi.PasswordHistoryAPI{
 			Password:     pw,
@@ -706,15 +724,77 @@ func decryptCipherForReencrypt(
 	if c.Login != nil {
 		plainFido2, err = decryptFido2CredsFull(c.Login.Fido2Credentials, effKey)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 	}
-	return detail, plainHist, plainFido2, nil
+	plainAtts, err := decryptAttachmentsForShare(c.Attachments, effKey)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return detail, plainHist, plainFido2, plainAtts, nil
 }
 
-func wipeReencryptSecrets(detail *bitwardenv1.ItemDetail, plainHist []bwapi.PasswordHistoryAPI, plainFido2 []bwapi.Fido2CredentialAPI) {
+func decryptAttachmentsForShare(atts []bwapi.AttachmentAPI, effKey *bwcrypto.SymKey) ([]plainAttachmentShare, error) {
+	if len(atts) == 0 {
+		return nil, nil
+	}
+	out := make([]plainAttachmentShare, 0, len(atts))
+	for i := range atts {
+		a := &atts[i]
+		if a.Key == "" {
+			for j := range out {
+				memsec.WipeBytes(out[j].rawKey)
+			}
+			return nil, fmt.Errorf("%w: attachment %q lacks a per-attachment key and cannot be shared", ErrInvalidInput, a.ID)
+		}
+		name, err := bwcrypto.DecryptString(a.FileName, effKey)
+		if err != nil {
+			for j := range out {
+				memsec.WipeBytes(out[j].rawKey)
+			}
+			return nil, err
+		}
+		rawKey, err := bwcrypto.DecryptSym(a.Key, effKey)
+		if err != nil {
+			for j := range out {
+				memsec.WipeBytes(out[j].rawKey)
+			}
+			return nil, err
+		}
+		out = append(out, plainAttachmentShare{
+			id:       a.ID,
+			fileName: name,
+			rawKey:   rawKey,
+		})
+	}
+	return out, nil
+}
+
+func encryptAttachmentsForShare(atts []plainAttachmentShare, orgKey *bwcrypto.SymKey) (map[string]bwapi.AttachmentShareEntry, error) {
+	out := make(map[string]bwapi.AttachmentShareEntry, len(atts))
+	for i := range atts {
+		encName, err := bwcrypto.EncryptSym([]byte(atts[i].fileName), orgKey)
+		if err != nil {
+			return nil, err
+		}
+		encKey, err := bwcrypto.EncryptSym(atts[i].rawKey, orgKey)
+		if err != nil {
+			return nil, err
+		}
+		out[atts[i].id] = bwapi.AttachmentShareEntry{
+			FileName: encName,
+			Key:      encKey,
+		}
+	}
+	return out, nil
+}
+
+func wipeReencryptSecrets(detail *bitwardenv1.ItemDetail, plainHist []bwapi.PasswordHistoryAPI, plainFido2 []bwapi.Fido2CredentialAPI, plainAtts []plainAttachmentShare) {
 	clear(plainHist)
 	clear(plainFido2)
+	for i := range plainAtts {
+		memsec.WipeBytes(plainAtts[i].rawKey)
+	}
 	if detail != nil && detail.Login != nil {
 		detail.Login.Password = ""
 		detail.Login.Totp = ""

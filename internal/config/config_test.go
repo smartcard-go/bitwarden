@@ -540,3 +540,47 @@ func TestServerSSHAgentConfirmPrecedence(t *testing.T) {
 		t.Fatal("flag SSHAgentConfirm = false, want true")
 	}
 }
+
+func TestServerConfigMaxFileSizeMB(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+
+	defCfg, err := config.LoadServer(&cobra.Command{Use: "serve"}, "")
+	if err != nil {
+		t.Fatalf("LoadServer defaults: %v", err)
+	}
+	if defCfg.MaxFileSizeMB != 100 {
+		t.Fatalf("default MaxFileSizeMB = %d, want 100", defCfg.MaxFileSizeMB)
+	}
+
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("server:\n  max-file-size-mb: 250\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileCfg, err := config.LoadServer(&cobra.Command{Use: "serve"}, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer file: %v", err)
+	}
+	if fileCfg.MaxFileSizeMB != 250 {
+		t.Fatalf("file MaxFileSizeMB = %d, want 250", fileCfg.MaxFileSizeMB)
+	}
+
+	t.Setenv("BITWARDEN_MAX_FILE_SIZE_MB", "0")
+	if _, err := config.LoadServer(&cobra.Command{Use: "serve"}, cfgPath); err == nil {
+		t.Fatal("expected error for max-file-size-mb=0")
+	}
+
+	cmd := &cobra.Command{Use: "serve"}
+	var sz int
+	cmd.Flags().IntVar(&sz, "max-file-size-mb", 100, "")
+	if err := cmd.Flags().Set("max-file-size-mb", "64"); err != nil {
+		t.Fatal(err)
+	}
+	flagCfg, err := config.LoadServer(cmd, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer flag: %v", err)
+	}
+	if flagCfg.MaxFileSizeMB != 64 {
+		t.Fatalf("flag MaxFileSizeMB = %d, want 64", flagCfg.MaxFileSizeMB)
+	}
+}

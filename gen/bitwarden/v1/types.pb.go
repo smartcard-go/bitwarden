@@ -1353,6 +1353,7 @@ type ItemDetail struct {
 	CollectionNames  []string                `protobuf:"bytes,17,rep,name=collection_names,json=collectionNames,proto3" json:"collection_names,omitempty"`
 	Reprompt         int32                   `protobuf:"varint,18,opt,name=reprompt,proto3" json:"reprompt,omitempty"`
 	PasswordHistory  []*PasswordHistoryEntry `protobuf:"bytes,19,rep,name=password_history,json=passwordHistory,proto3" json:"password_history,omitempty"`
+	Attachments      []*Attachment           `protobuf:"bytes,20,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -1520,6 +1521,81 @@ func (x *ItemDetail) GetPasswordHistory() []*PasswordHistoryEntry {
 	return nil
 }
 
+func (x *ItemDetail) GetAttachments() []*Attachment {
+	if x != nil {
+		return x.Attachments
+	}
+	return nil
+}
+
+type Attachment struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	FileName      string                 `protobuf:"bytes,2,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
+	Size          int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	SizeName      string                 `protobuf:"bytes,4,opt,name=size_name,json=sizeName,proto3" json:"size_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Attachment) Reset() {
+	*x = Attachment{}
+	mi := &file_bitwarden_v1_types_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Attachment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Attachment) ProtoMessage() {}
+
+func (x *Attachment) ProtoReflect() protoreflect.Message {
+	mi := &file_bitwarden_v1_types_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
+func (*Attachment) Descriptor() ([]byte, []int) {
+	return file_bitwarden_v1_types_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *Attachment) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Attachment) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
+func (x *Attachment) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *Attachment) GetSizeName() string {
+	if x != nil {
+		return x.SizeName
+	}
+	return ""
+}
+
 type Folder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1530,7 +1606,7 @@ type Folder struct {
 
 func (x *Folder) Reset() {
 	*x = Folder{}
-	mi := &file_bitwarden_v1_types_proto_msgTypes[13]
+	mi := &file_bitwarden_v1_types_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1542,7 +1618,7 @@ func (x *Folder) String() string {
 func (*Folder) ProtoMessage() {}
 
 func (x *Folder) ProtoReflect() protoreflect.Message {
-	mi := &file_bitwarden_v1_types_proto_msgTypes[13]
+	mi := &file_bitwarden_v1_types_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1555,7 +1631,7 @@ func (x *Folder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Folder.ProtoReflect.Descriptor instead.
 func (*Folder) Descriptor() ([]byte, []int) {
-	return file_bitwarden_v1_types_proto_rawDescGZIP(), []int{13}
+	return file_bitwarden_v1_types_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Folder) GetId() string {
@@ -1584,7 +1660,7 @@ type Organization struct {
 
 func (x *Organization) Reset() {
 	*x = Organization{}
-	mi := &file_bitwarden_v1_types_proto_msgTypes[14]
+	mi := &file_bitwarden_v1_types_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1596,7 +1672,7 @@ func (x *Organization) String() string {
 func (*Organization) ProtoMessage() {}
 
 func (x *Organization) ProtoReflect() protoreflect.Message {
-	mi := &file_bitwarden_v1_types_proto_msgTypes[14]
+	mi := &file_bitwarden_v1_types_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1609,7 +1685,7 @@ func (x *Organization) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Organization.ProtoReflect.Descriptor instead.
 func (*Organization) Descriptor() ([]byte, []int) {
-	return file_bitwarden_v1_types_proto_rawDescGZIP(), []int{14}
+	return file_bitwarden_v1_types_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Organization) GetId() string {
@@ -1655,7 +1731,7 @@ type Collection struct {
 
 func (x *Collection) Reset() {
 	*x = Collection{}
-	mi := &file_bitwarden_v1_types_proto_msgTypes[15]
+	mi := &file_bitwarden_v1_types_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1667,7 +1743,7 @@ func (x *Collection) String() string {
 func (*Collection) ProtoMessage() {}
 
 func (x *Collection) ProtoReflect() protoreflect.Message {
-	mi := &file_bitwarden_v1_types_proto_msgTypes[15]
+	mi := &file_bitwarden_v1_types_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1680,7 +1756,7 @@ func (x *Collection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Collection.ProtoReflect.Descriptor instead.
 func (*Collection) Descriptor() ([]byte, []int) {
-	return file_bitwarden_v1_types_proto_rawDescGZIP(), []int{15}
+	return file_bitwarden_v1_types_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Collection) GetId() string {
@@ -1849,7 +1925,7 @@ const file_bitwarden_v1_types_proto_rawDesc = "" +
 	"\x11organization_name\x18\f \x01(\tR\x10organizationName\x12%\n" +
 	"\x0ecollection_ids\x18\r \x03(\tR\rcollectionIds\x12)\n" +
 	"\x10collection_names\x18\x0e \x03(\tR\x0fcollectionNames\x12!\n" +
-	"\fdeleted_date\x18\x0f \x01(\tR\vdeletedDate\"\xff\x05\n" +
+	"\fdeleted_date\x18\x0f \x01(\tR\vdeletedDate\"\xbb\x06\n" +
 	"\n" +
 	"ItemDetail\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -1872,7 +1948,14 @@ const file_bitwarden_v1_types_proto_rawDesc = "" +
 	"\x0ecollection_ids\x18\x10 \x03(\tR\rcollectionIds\x12)\n" +
 	"\x10collection_names\x18\x11 \x03(\tR\x0fcollectionNames\x12\x1a\n" +
 	"\breprompt\x18\x12 \x01(\x05R\breprompt\x12M\n" +
-	"\x10password_history\x18\x13 \x03(\v2\".bitwarden.v1.PasswordHistoryEntryR\x0fpasswordHistory\",\n" +
+	"\x10password_history\x18\x13 \x03(\v2\".bitwarden.v1.PasswordHistoryEntryR\x0fpasswordHistory\x12:\n" +
+	"\vattachments\x18\x14 \x03(\v2\x18.bitwarden.v1.AttachmentR\vattachments\"j\n" +
+	"\n" +
+	"Attachment\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\tfile_name\x18\x02 \x01(\tR\bfileName\x12\x12\n" +
+	"\x04size\x18\x03 \x01(\x03R\x04size\x12\x1b\n" +
+	"\tsize_name\x18\x04 \x01(\tR\bsizeName\",\n" +
 	"\x06Folder\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"d\n" +
@@ -1930,7 +2013,7 @@ func file_bitwarden_v1_types_proto_rawDescGZIP() []byte {
 }
 
 var file_bitwarden_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_bitwarden_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_bitwarden_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_bitwarden_v1_types_proto_goTypes = []any{
 	(AuthState)(0),                 // 0: bitwarden.v1.AuthState
 	(AuthMethod)(0),                // 1: bitwarden.v1.AuthMethod
@@ -1949,16 +2032,17 @@ var file_bitwarden_v1_types_proto_goTypes = []any{
 	(*PasswordHistoryEntry)(nil),   // 14: bitwarden.v1.PasswordHistoryEntry
 	(*ItemSummary)(nil),            // 15: bitwarden.v1.ItemSummary
 	(*ItemDetail)(nil),             // 16: bitwarden.v1.ItemDetail
-	(*Folder)(nil),                 // 17: bitwarden.v1.Folder
-	(*Organization)(nil),           // 18: bitwarden.v1.Organization
-	(*Collection)(nil),             // 19: bitwarden.v1.Collection
-	(*timestamppb.Timestamp)(nil),  // 20: google.protobuf.Timestamp
+	(*Attachment)(nil),             // 17: bitwarden.v1.Attachment
+	(*Folder)(nil),                 // 18: bitwarden.v1.Folder
+	(*Organization)(nil),           // 19: bitwarden.v1.Organization
+	(*Collection)(nil),             // 20: bitwarden.v1.Collection
+	(*timestamppb.Timestamp)(nil),  // 21: google.protobuf.Timestamp
 }
 var file_bitwarden_v1_types_proto_depIdxs = []int32{
 	0,  // 0: bitwarden.v1.AuthStatus.state:type_name -> bitwarden.v1.AuthState
 	1,  // 1: bitwarden.v1.AuthStatus.auth_method:type_name -> bitwarden.v1.AuthMethod
-	20, // 2: bitwarden.v1.AuthStatus.last_sync:type_name -> google.protobuf.Timestamp
-	20, // 3: bitwarden.v1.AuthStatus.lock_expires_at:type_name -> google.protobuf.Timestamp
+	21, // 2: bitwarden.v1.AuthStatus.last_sync:type_name -> google.protobuf.Timestamp
+	21, // 3: bitwarden.v1.AuthStatus.lock_expires_at:type_name -> google.protobuf.Timestamp
 	4,  // 4: bitwarden.v1.AuthStatus.caller:type_name -> bitwarden.v1.PeerInfo
 	7,  // 5: bitwarden.v1.LoginData.uris:type_name -> bitwarden.v1.LoginUri
 	9,  // 6: bitwarden.v1.LoginData.fido2_credentials:type_name -> bitwarden.v1.Fido2CredentialSummary
@@ -1970,11 +2054,12 @@ var file_bitwarden_v1_types_proto_depIdxs = []int32{
 	13, // 12: bitwarden.v1.ItemDetail.fields:type_name -> bitwarden.v1.CustomField
 	12, // 13: bitwarden.v1.ItemDetail.ssh_key:type_name -> bitwarden.v1.SshKeyData
 	14, // 14: bitwarden.v1.ItemDetail.password_history:type_name -> bitwarden.v1.PasswordHistoryEntry
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	17, // 15: bitwarden.v1.ItemDetail.attachments:type_name -> bitwarden.v1.Attachment
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_bitwarden_v1_types_proto_init() }
@@ -1989,7 +2074,7 @@ func file_bitwarden_v1_types_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bitwarden_v1_types_proto_rawDesc), len(file_bitwarden_v1_types_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   16,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

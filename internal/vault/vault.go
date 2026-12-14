@@ -54,6 +54,7 @@ type Options struct {
 	LockTimeout          time.Duration
 	MaxUnlockDuration    time.Duration
 	MaxUnlockAttempts    int
+	MaxFileSizeMB        int
 	SyncInterval         time.Duration
 	DeviceID             string
 	DeviceName           string
@@ -147,6 +148,7 @@ type Vault struct {
 	maxUnlockAttempts    int
 	failedUnlockAttempts int
 	unlockRetryAfter     time.Time
+	maxFileSizeBytes     int64
 
 	defaultServerURL     string
 	defaultRegion        string
@@ -181,6 +183,10 @@ func New(opts *Options) *Vault {
 	if region == "" && opts.DefaultServerURL == "" {
 		region = "us"
 	}
+	maxMB := opts.MaxFileSizeMB
+	if maxMB <= 0 {
+		maxMB = 100
+	}
 	return &Vault{
 		state:                bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT,
 		orgKeys:              make(map[string]*memsec.Secret),
@@ -188,6 +194,7 @@ func New(opts *Options) *Vault {
 		lockTimeout:          opts.LockTimeout,
 		maxUnlockDuration:    opts.MaxUnlockDuration,
 		maxUnlockAttempts:    opts.MaxUnlockAttempts,
+		maxFileSizeBytes:     int64(maxMB) << 20,
 		syncInterval:         opts.SyncInterval,
 		defaultServerURL:     opts.DefaultServerURL,
 		defaultRegion:        region,
@@ -203,7 +210,9 @@ func New(opts *Options) *Vault {
 }
 
 func (v *Vault) newAPIClient(ep bwapi.Endpoints) *bwapi.Client {
-	var opts []bwapi.ClientOption
+	opts := []bwapi.ClientOption{
+		bwapi.WithAllowInsecureHTTP(v.allowInsecureHTTP),
+	}
 	if v.httpClient != nil {
 		opts = append(opts, bwapi.WithHTTPClient(v.httpClient))
 	}

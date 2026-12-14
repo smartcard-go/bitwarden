@@ -12,6 +12,7 @@ server:
   lock-timeout: 15m
   max-unlock-duration: 0s # hard cap regardless of activity (0s disables)
   max-unlock-attempts: 5 # consecutive failed password unlocks before purging session (0 disables)
+  max-file-size-mb: 100 # maximum file attachment / send transfer size in MiB
   sync-interval: 5m # background revision sync while unlocked (0s disables)
   lock-on-screen-lock: true
   lock-on-sleep: true

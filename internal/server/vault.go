@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 
 	"connectrpc.com/connect/v2"
+	"github.com/smartcard-go/daemonkit/memsec"
 
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
@@ -183,6 +186,123 @@ func (h *vaultHandler) EmptyTrash(ctx context.Context, req *bitwardenv1.EmptyTra
 		return nil, mapVaultError(err)
 	}
 	return &bitwardenv1.EmptyTrashResponse{DeletedCount: count}, nil
+}
+
+const serverFileChunkSize = 256 << 10
+
+func (h *vaultHandler) ListAttachments(_ context.Context, req *bitwardenv1.ListAttachmentsRequest) (*bitwardenv1.ListAttachmentsResponse, error) {
+	atts, err := h.vault.ListAttachments(req.ItemQuery)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.ListAttachmentsResponse{Attachments: atts}, nil
+}
+
+func (h *vaultHandler) UploadAttachment(ctx context.Context, stream bitwardenv1connect.VaultServiceUploadAttachmentServerStream) (*bitwardenv1.UploadAttachmentResponse, error) {
+	itemQuery, fileName, plain, err := readUploadAttachmentStream(stream, h.vault.MaxFileSizeBytes())
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	defer memsec.WipeBytes(plain)
+
+	att, err := h.vault.UploadAttachment(ctx, itemQuery, fileName, plain)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.UploadAttachmentResponse{Attachment: att}, nil
+}
+
+func readUploadAttachmentStream(
+	stream bitwardenv1connect.VaultServiceUploadAttachmentServerStream,
+	maxBytes int64,
+) (itemQuery, fileName string, plain []byte, err error) {
+	var (
+		hasMeta bool
+		chunks  [][]byte
+		total   int64
+	)
+	defer func() {
+		for _, c := range chunks {
+			memsec.WipeBytes(c)
+		}
+	}()
+
+	for {
+		req, rerr := stream.Receive()
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return "", "", nil, rerr
+		}
+		switch p := req.Payload.(type) {
+		case *bitwardenv1.UploadAttachmentRequest_Metadata:
+			if hasMeta || p.Metadata == nil {
+				return "", "", nil, connect.NewError(connect.CodeInvalidArgument, "invalid or duplicate upload metadata")
+			}
+			hasMeta = true
+			itemQuery = p.Metadata.ItemQuery
+			fileName = p.Metadata.FileName
+		case *bitwardenv1.UploadAttachmentRequest_Chunk:
+			if !hasMeta {
+				return "", "", nil, connect.NewError(connect.CodeInvalidArgument, "upload metadata must precede data chunks")
+			}
+			chunkLen := int64(len(p.Chunk))
+			if total+chunkLen > maxBytes {
+				return "", "", nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("attachment exceeds server limit (%d bytes)", maxBytes))
+			}
+			if chunkLen > 0 {
+				chunks = append(chunks, p.Chunk)
+				total += chunkLen
+			}
+		default:
+			return "", "", nil, connect.NewError(connect.CodeInvalidArgument, "missing upload stream payload")
+		}
+	}
+	if !hasMeta {
+		return "", "", nil, connect.NewError(connect.CodeInvalidArgument, "missing upload metadata frame")
+	}
+
+	plain = make([]byte, total)
+	off := 0
+	for _, c := range chunks {
+		off += copy(plain[off:], c)
+	}
+	return itemQuery, fileName, plain, nil
+}
+
+func (h *vaultHandler) DownloadAttachment(
+	ctx context.Context,
+	req *bitwardenv1.DownloadAttachmentRequest,
+	stream bitwardenv1connect.VaultServiceDownloadAttachmentServerStream,
+) error {
+	att, plain, err := h.vault.DownloadAttachment(ctx, req.ItemQuery, req.AttachmentQuery)
+	if err != nil {
+		return mapVaultError(err)
+	}
+	defer memsec.WipeBytes(plain)
+
+	if err := stream.Send(&bitwardenv1.DownloadAttachmentResponse{
+		Payload: &bitwardenv1.DownloadAttachmentResponse_Metadata{Metadata: att},
+	}); err != nil {
+		return err
+	}
+	for off := 0; off < len(plain); off += serverFileChunkSize {
+		end := min(off+serverFileChunkSize, len(plain))
+		if err := stream.Send(&bitwardenv1.DownloadAttachmentResponse{
+			Payload: &bitwardenv1.DownloadAttachmentResponse_Chunk{Chunk: plain[off:end]},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (h *vaultHandler) DeleteAttachment(ctx context.Context, req *bitwardenv1.DeleteAttachmentRequest) (*bitwardenv1.DeleteAttachmentResponse, error) {
+	if err := h.vault.DeleteAttachment(ctx, req.ItemQuery, req.AttachmentQuery); err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.DeleteAttachmentResponse{}, nil
 }
 
 func mapVaultError(err error) error {

@@ -54,6 +54,50 @@ func (a *App) completeTrashItems() cobrax.CompletionFunc {
 	})
 }
 
+func (a *App) completeAttachmentArgs(allowLocalSecondArg bool) cobrax.CompletionFunc {
+	return cobrax.CompleteDynamic(cobrax.DefaultCompletionTimeout, func(ctx context.Context, cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if !a.ensureCompletionConfig(cmd) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		_, vc := a.clients()
+		if len(args) == 0 {
+			resp, err := vc.ListItems(ctx, &bitwardenv1.ListItemsRequest{})
+			if err != nil {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			filtered, nameCounts := filterCompletionItems(resp.Items)
+			matches := matchCompletionItems(filtered, toComplete)
+			return formatItemCompletionCandidates(matches, nameCounts), cobra.ShellCompDirectiveNoFileComp
+		}
+		if len(args) > 1 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		if allowLocalSecondArg {
+			return nil, cobra.ShellCompDirectiveDefault
+		}
+		resp, err := vc.ListAttachments(ctx, &bitwardenv1.ListAttachmentsRequest{ItemQuery: args[0]})
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		counts := make(map[string]int, len(resp.Attachments))
+		for _, att := range resp.Attachments {
+			counts[strings.ToLower(strings.TrimSpace(att.FileName))]++
+		}
+		needle := strings.ToLower(strings.TrimSpace(toComplete))
+		var cands []string
+		for _, att := range resp.Attachments {
+			if needle == "" || strings.Contains(strings.ToLower(att.FileName), needle) || strings.HasPrefix(strings.ToLower(att.Id), needle) {
+				if counts[strings.ToLower(strings.TrimSpace(att.FileName))] > 1 || att.FileName == "" {
+					cands = append(cands, att.Id+"\t"+att.FileName)
+				} else {
+					cands = append(cands, att.FileName+"\t"+att.Id)
+				}
+			}
+		}
+		return cands, cobra.ShellCompDirectiveNoFileComp
+	})
+}
+
 func filterCompletionItems(items []*bitwardenv1.ItemSummary) (filtered []*bitwardenv1.ItemSummary, nameCounts map[string]int) {
 	nameCounts = make(map[string]int, len(items))
 	for _, it := range items {

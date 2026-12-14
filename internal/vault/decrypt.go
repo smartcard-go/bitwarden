@@ -775,7 +775,31 @@ func decryptCipherDetail(c *bwapi.CipherResponse, baseKey *bwcrypto.SymKey) (*bi
 	if detail.PasswordHistory, err = decryptPasswordHistory(c.PasswordHistory, key); err != nil {
 		return nil, err
 	}
+	if detail.Attachments, err = decryptAttachments(c.Attachments, key); err != nil {
+		return nil, err
+	}
 	return detail, nil
+}
+
+func decryptAttachments(atts []bwapi.AttachmentAPI, key *bwcrypto.SymKey) ([]*bitwardenv1.Attachment, error) {
+	if len(atts) == 0 {
+		return nil, nil
+	}
+	out := make([]*bitwardenv1.Attachment, 0, len(atts))
+	for i := range atts {
+		a := &atts[i]
+		name, err := bwcrypto.DecryptString(a.FileName, key)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, &bitwardenv1.Attachment{
+			Id:       a.ID,
+			FileName: name,
+			Size:     int64(a.Size),
+			SizeName: a.SizeName,
+		})
+	}
+	return out, nil
 }
 
 func decryptPasswordHistory(hist []bwapi.PasswordHistoryAPI, key *bwcrypto.SymKey) ([]*bitwardenv1.PasswordHistoryEntry, error) {

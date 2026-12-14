@@ -7,6 +7,7 @@ package bitwardenv1connect
 import (
 	connect "connectrpc.com/connect/v2"
 	context "context"
+	errors "errors"
 	v1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	sync "sync"
 )
@@ -65,6 +66,18 @@ const (
 	VaultServicePurgeItemProcedure = "/bitwarden.v1.VaultService/PurgeItem"
 	// VaultServiceEmptyTrashProcedure is the procedure name of the VaultService's EmptyTrash RPC.
 	VaultServiceEmptyTrashProcedure = "/bitwarden.v1.VaultService/EmptyTrash"
+	// VaultServiceListAttachmentsProcedure is the procedure name of the VaultService's ListAttachments
+	// RPC.
+	VaultServiceListAttachmentsProcedure = "/bitwarden.v1.VaultService/ListAttachments"
+	// VaultServiceUploadAttachmentProcedure is the procedure name of the VaultService's
+	// UploadAttachment RPC.
+	VaultServiceUploadAttachmentProcedure = "/bitwarden.v1.VaultService/UploadAttachment"
+	// VaultServiceDownloadAttachmentProcedure is the procedure name of the VaultService's
+	// DownloadAttachment RPC.
+	VaultServiceDownloadAttachmentProcedure = "/bitwarden.v1.VaultService/DownloadAttachment"
+	// VaultServiceDeleteAttachmentProcedure is the procedure name of the VaultService's
+	// DeleteAttachment RPC.
+	VaultServiceDeleteAttachmentProcedure = "/bitwarden.v1.VaultService/DeleteAttachment"
 )
 
 var (
@@ -208,6 +221,36 @@ var (
 			Procedure:  VaultServiceEmptyTrashProcedure,
 		}
 	})
+	vaultServiceListAttachmentsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("ListAttachments"),
+			Procedure:        VaultServiceListAttachmentsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	vaultServiceUploadAttachmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeClient,
+			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("UploadAttachment"),
+			Procedure:  VaultServiceUploadAttachmentProcedure,
+		}
+	})
+	vaultServiceDownloadAttachmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeServer,
+			Schema:           v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("DownloadAttachment"),
+			Procedure:        VaultServiceDownloadAttachmentProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	vaultServiceDeleteAttachmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("DeleteAttachment"),
+			Procedure:  VaultServiceDeleteAttachmentProcedure,
+		}
+	})
 )
 
 // VaultServiceClient is a client for the bitwarden.v1.VaultService service.
@@ -231,12 +274,72 @@ type VaultServiceClient interface {
 	RestoreItem(context.Context, *v1.RestoreItemRequest) (*v1.RestoreItemResponse, error)
 	PurgeItem(context.Context, *v1.PurgeItemRequest) (*v1.PurgeItemResponse, error)
 	EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error)
+	ListAttachments(context.Context, *v1.ListAttachmentsRequest) (*v1.ListAttachmentsResponse, error)
+	UploadAttachment(context.Context) (VaultServiceUploadAttachmentClientStream, error)
+	DownloadAttachment(context.Context, *v1.DownloadAttachmentRequest) (VaultServiceDownloadAttachmentClientStream, error)
+	DeleteAttachment(context.Context, *v1.DeleteAttachmentRequest) (*v1.DeleteAttachmentResponse, error)
 }
 
 // NewVaultServiceClient constructs a client for the bitwarden.v1.VaultService service. Multiple
 // service clients may share a single connect.Client.
 func NewVaultServiceClient(client *connect.Client) VaultServiceClient {
 	return &vaultServiceClient{client: client}
+}
+
+// VaultServiceUploadAttachmentClientStream is the client stream for the VaultService's
+// UploadAttachment RPC.
+type VaultServiceUploadAttachmentClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s VaultServiceUploadAttachmentClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s VaultServiceUploadAttachmentClientStream) Send(req *v1.UploadAttachmentRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseAndReceive closes the request side of the stream and returns the single response message. It
+// closes the stream before returning.
+func (s VaultServiceUploadAttachmentClientStream) CloseAndReceive() (res *v1.UploadAttachmentResponse, err error) {
+	defer func() {
+		if closeErr := s.stream.Close(); closeErr != nil && !errors.Is(err, closeErr) {
+			res, err = nil, errors.Join(err, closeErr)
+		}
+	}()
+	if err := s.stream.CloseSend(); err != nil {
+		return nil, err
+	}
+	var msg v1.UploadAttachmentResponse
+	if err := s.stream.Receive(&msg); err != nil {
+		return nil, err
+	}
+	return &msg, nil
+}
+
+// VaultServiceDownloadAttachmentClientStream is the client stream for the VaultService's
+// DownloadAttachment RPC.
+type VaultServiceDownloadAttachmentClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s VaultServiceDownloadAttachmentClientStream) Receive() (*v1.DownloadAttachmentResponse, error) {
+	var res v1.DownloadAttachmentResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s VaultServiceDownloadAttachmentClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // VaultServiceHandler is an implementation of the bitwarden.v1.VaultService service.
@@ -260,6 +363,10 @@ type VaultServiceHandler interface {
 	RestoreItem(context.Context, *v1.RestoreItemRequest) (*v1.RestoreItemResponse, error)
 	PurgeItem(context.Context, *v1.PurgeItemRequest) (*v1.PurgeItemResponse, error)
 	EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error)
+	ListAttachments(context.Context, *v1.ListAttachmentsRequest) (*v1.ListAttachmentsResponse, error)
+	UploadAttachment(context.Context, VaultServiceUploadAttachmentServerStream) (*v1.UploadAttachmentResponse, error)
+	DownloadAttachment(context.Context, *v1.DownloadAttachmentRequest, VaultServiceDownloadAttachmentServerStream) error
+	DeleteAttachment(context.Context, *v1.DeleteAttachmentRequest) (*v1.DeleteAttachmentResponse, error)
 }
 
 // RegisterVaultServiceHandler registers svc as the bitwarden.v1.VaultService implementation on
@@ -286,7 +393,42 @@ func RegisterVaultServiceHandler(server *connect.Server, svc VaultServiceHandler
 		connect.Method{Spec: vaultServiceRestoreItemSpec(), Handler: adapter.restoreItem},
 		connect.Method{Spec: vaultServicePurgeItemSpec(), Handler: adapter.purgeItem},
 		connect.Method{Spec: vaultServiceEmptyTrashSpec(), Handler: adapter.emptyTrash},
+		connect.Method{Spec: vaultServiceListAttachmentsSpec(), Handler: adapter.listAttachments},
+		connect.Method{Spec: vaultServiceUploadAttachmentSpec(), Handler: adapter.uploadAttachment},
+		connect.Method{Spec: vaultServiceDownloadAttachmentSpec(), Handler: adapter.downloadAttachment},
+		connect.Method{Spec: vaultServiceDeleteAttachmentSpec(), Handler: adapter.deleteAttachment},
 	)
+}
+
+// VaultServiceUploadAttachmentServerStream is the server stream for the VaultService's
+// UploadAttachment RPC.
+type VaultServiceUploadAttachmentServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s VaultServiceUploadAttachmentServerStream) Receive() (*v1.UploadAttachmentRequest, error) {
+	var req v1.UploadAttachmentRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// VaultServiceDownloadAttachmentServerStream is the server stream for the VaultService's
+// DownloadAttachment RPC.
+type VaultServiceDownloadAttachmentServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s VaultServiceDownloadAttachmentServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s VaultServiceDownloadAttachmentServerStream) Send(res *v1.DownloadAttachmentResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedVaultServiceHandler returns CodeUnimplemented from all methods.
@@ -366,6 +508,22 @@ func (UnimplementedVaultServiceHandler) PurgeItem(context.Context, *v1.PurgeItem
 
 func (UnimplementedVaultServiceHandler) EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.EmptyTrash is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) ListAttachments(context.Context, *v1.ListAttachmentsRequest) (*v1.ListAttachmentsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.ListAttachments is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) UploadAttachment(context.Context, VaultServiceUploadAttachmentServerStream) (*v1.UploadAttachmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.UploadAttachment is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) DownloadAttachment(context.Context, *v1.DownloadAttachmentRequest, VaultServiceDownloadAttachmentServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.DownloadAttachment is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) DeleteAttachment(context.Context, *v1.DeleteAttachmentRequest) (*v1.DeleteAttachmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.DeleteAttachment is not implemented")
 }
 
 type vaultServiceClient struct {
@@ -519,6 +677,38 @@ func (c *vaultServiceClient) PurgeItem(ctx context.Context, req *v1.PurgeItemReq
 func (c *vaultServiceClient) EmptyTrash(ctx context.Context, req *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error) {
 	var res v1.EmptyTrashResponse
 	if err := c.client.CallUnary(ctx, vaultServiceEmptyTrashSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) ListAttachments(ctx context.Context, req *v1.ListAttachmentsRequest) (*v1.ListAttachmentsResponse, error) {
+	var res v1.ListAttachmentsResponse
+	if err := c.client.CallUnary(ctx, vaultServiceListAttachmentsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) UploadAttachment(ctx context.Context) (VaultServiceUploadAttachmentClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, vaultServiceUploadAttachmentSpec())
+	if err != nil {
+		return VaultServiceUploadAttachmentClientStream{}, err
+	}
+	return VaultServiceUploadAttachmentClientStream{stream: stream}, nil
+}
+
+func (c *vaultServiceClient) DownloadAttachment(ctx context.Context, req *v1.DownloadAttachmentRequest) (VaultServiceDownloadAttachmentClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, vaultServiceDownloadAttachmentSpec(), req)
+	if err != nil {
+		return VaultServiceDownloadAttachmentClientStream{}, err
+	}
+	return VaultServiceDownloadAttachmentClientStream{stream: stream}, nil
+}
+
+func (c *vaultServiceClient) DeleteAttachment(ctx context.Context, req *v1.DeleteAttachmentRequest) (*v1.DeleteAttachmentResponse, error) {
+	var res v1.DeleteAttachmentResponse
+	if err := c.client.CallUnary(ctx, vaultServiceDeleteAttachmentSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -748,6 +938,46 @@ func (h vaultServiceHandler) emptyTrash(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.EmptyTrash(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) listAttachments(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListAttachmentsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListAttachments(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) uploadAttachment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	res, err := h.svc.UploadAttachment(ctx, VaultServiceUploadAttachmentServerStream{stream: stream})
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) downloadAttachment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DownloadAttachmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.DownloadAttachment(ctx, &req, VaultServiceDownloadAttachmentServerStream{stream: stream})
+}
+
+func (h vaultServiceHandler) deleteAttachment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteAttachmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteAttachment(ctx, &req)
 	if err != nil {
 		return err
 	}

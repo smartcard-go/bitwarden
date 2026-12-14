@@ -62,9 +62,11 @@ func newDefaultHTTPTransport() http.RoundTripper {
 // Client is a Bitwarden Identity & Vault REST client using Go 1.27 generic
 // request methods and encoding/json/v2.
 type Client struct {
-	httpClient *http.Client
-	endpoints  Endpoints
-	userAgent  string
+	httpClient        *http.Client
+	fileHTTPClient    *http.Client
+	endpoints         Endpoints
+	userAgent         string
+	allowInsecureHTTP bool
 }
 
 // ClientOption configures a Client.
@@ -76,6 +78,13 @@ func WithHTTPClient(hc *http.Client) ClientOption {
 		if hc != nil {
 			c.httpClient = hc
 		}
+	}
+}
+
+// WithAllowInsecureHTTP allows plain http:// transfer URLs on non-loopback hosts (e.g. test setups).
+func WithAllowInsecureHTTP(allow bool) ClientOption {
+	return func(c *Client) {
+		c.allowInsecureHTTP = allow
 	}
 }
 
@@ -101,6 +110,31 @@ func NewClient(endpoints Endpoints, opts ...ClientOption) *Client {
 	for _, opt := range opts {
 		opt(c)
 	}
+	fileClient := &http.Client{
+		Timeout:   5 * time.Minute,
+		Transport: c.httpClient.Transport,
+	}
+	if fileClient.Transport == nil {
+		fileClient.Transport = defaultHTTPTransport
+	}
+	origCheck := c.httpClient.CheckRedirect
+	fileClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if origCheck != nil {
+			if err := origCheck(req, via); err != nil {
+				return err
+			}
+		} else if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if len(via) > 0 && !sameOriginURL(req.URL, via[0].URL) {
+			req.Header.Del("Authorization")
+			req.Header.Del("Bitwarden-Client-Name")
+			req.Header.Del("Bitwarden-Client-Version")
+			req.Header.Del("Device-Type")
+		}
+		return nil
+	}
+	c.fileHTTPClient = fileClient
 	return c
 }
 

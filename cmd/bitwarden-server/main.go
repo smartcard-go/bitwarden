@@ -56,6 +56,7 @@ type flags struct {
 	lockTimeout       time.Duration
 	maxUnlockDuration time.Duration
 	maxUnlockAttempts int
+	maxFileSizeMB     int
 	syncInterval      time.Duration
 	lockOnScreenLock  bool
 	lockOnSleep       bool
@@ -88,6 +89,7 @@ func newRootCmd() *cobra.Command {
 	pf.DurationVar(&f.lockTimeout, "lock-timeout", 15*time.Minute, "idle auto-lock timeout (0 disables)")
 	pf.DurationVar(&f.maxUnlockDuration, "max-unlock-duration", 0, "hard maximum unlock duration regardless of activity (0 disables)")
 	pf.IntVar(&f.maxUnlockAttempts, "max-unlock-attempts", 5, "maximum consecutive failed password unlocks before purging session (0 disables)")
+	pf.IntVar(&f.maxFileSizeMB, "max-file-size-mb", 100, "maximum file attachment or send upload/download size in MiB")
 	pf.DurationVar(&f.syncInterval, "sync-interval", 5*time.Minute, "background vault revision sync interval while unlocked (0 disables)")
 	pf.BoolVar(&f.lockOnScreenLock, "lock-on-screen-lock", true, "auto-lock vault when OS screen locks")
 	pf.BoolVar(&f.lockOnSleep, "lock-on-sleep", true, "auto-lock vault when system sleeps or suspends")
@@ -142,6 +144,7 @@ func newRootCmd() *cobra.Command {
 			s.Row("Lock timeout", cfg.LockTimeout.String())
 			s.Row("Max unlock duration", cfg.MaxUnlockDuration.String())
 			s.Row("Max unlock attempts", strconv.Itoa(cfg.MaxUnlockAttempts))
+			s.Row("Max file size", strconv.Itoa(cfg.MaxFileSizeMB)+" MiB")
 			s.Row("Sync interval", cfg.SyncInterval.String())
 			s.Row("Lock on screen lock", strconv.FormatBool(cfg.LockOnScreenLock))
 			s.Row("Lock on sleep", strconv.FormatBool(cfg.LockOnSleep))
@@ -218,6 +221,7 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		LockTimeout:          cfg.LockTimeout,
 		MaxUnlockDuration:    cfg.MaxUnlockDuration,
 		MaxUnlockAttempts:    cfg.MaxUnlockAttempts,
+		MaxFileSizeMB:        cfg.MaxFileSizeMB,
 		SyncInterval:         cfg.SyncInterval,
 		DeviceID:             deviceID,
 		DeviceName:           cfg.DeviceName,

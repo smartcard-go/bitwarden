@@ -40,6 +40,14 @@ service VaultService {
   rpc RestoreItem(RestoreItemRequest) returns (RestoreItemResponse);
   rpc PurgeItem(PurgeItemRequest) returns (PurgeItemResponse);
   rpc EmptyTrash(EmptyTrashRequest) returns (EmptyTrashResponse);
+  rpc ListAttachments(ListAttachmentsRequest) returns (ListAttachmentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc UploadAttachment(stream UploadAttachmentRequest) returns (UploadAttachmentResponse);
+  rpc DownloadAttachment(DownloadAttachmentRequest) returns (stream DownloadAttachmentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc DeleteAttachment(DeleteAttachmentRequest) returns (DeleteAttachmentResponse);
 }
 
 message SyncRequest {
@@ -199,3 +207,47 @@ message EmptyTrashRequest {
 message EmptyTrashResponse {
   int32 deleted_count = 1;
 }
+
+message ListAttachmentsRequest {
+  string item_query = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message ListAttachmentsResponse {
+  repeated Attachment attachments = 1;
+}
+
+message UploadAttachmentMetadata {
+  string item_query = 1 [(buf.validate.field).string.min_len = 1];
+  string file_name = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message UploadAttachmentRequest {
+  oneof payload {
+    option (buf.validate.oneof).required = true;
+    UploadAttachmentMetadata metadata = 1;
+    bytes chunk = 2;
+  }
+}
+
+message UploadAttachmentResponse {
+  Attachment attachment = 1;
+}
+
+message DownloadAttachmentRequest {
+  string item_query = 1 [(buf.validate.field).string.min_len = 1];
+  string attachment_query = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message DownloadAttachmentResponse {
+  oneof payload {
+    Attachment metadata = 1;
+    bytes chunk = 2;
+  }
+}
+
+message DeleteAttachmentRequest {
+  string item_query = 1 [(buf.validate.field).string.min_len = 1];
+  string attachment_query = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message DeleteAttachmentResponse {}

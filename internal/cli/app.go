@@ -169,6 +169,7 @@ func (a *App) rootCmd() *cobra.Command {
 		a.gitCredentialCmd(),
 		a.doctorCmd(),
 		a.itemCmd(),
+		a.attachmentCmd(),
 		a.trashCmd(),
 		a.folderCmd(),
 		a.orgCmd(),

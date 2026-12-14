@@ -173,6 +173,14 @@ message ItemDetail {
   repeated string collection_names = 17;
   int32 reprompt = 18;
   repeated PasswordHistoryEntry password_history = 19;
+  repeated Attachment attachments = 20;
+}
+
+message Attachment {
+  string id = 1;
+  string file_name = 2;
+  int64 size = 3;
+  string size_name = 4;
 }
 
 message Folder {

@@ -37,6 +37,23 @@ func (a *App) completeItems() cobrax.CompletionFunc {
 	})
 }
 
+func (a *App) completeTrashItems() cobrax.CompletionFunc {
+	return cobrax.CompleteDynamic(cobrax.DefaultCompletionTimeout, func(ctx context.Context, cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if len(args) > 0 || !a.ensureCompletionConfig(cmd) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		_, vc := a.clients()
+		resp, err := vc.ListTrash(ctx, &bitwardenv1.ListTrashRequest{})
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+
+		filtered, nameCounts := filterCompletionItems(resp.Items)
+		matches := matchCompletionItems(filtered, toComplete)
+		return formatItemCompletionCandidates(matches, nameCounts), cobra.ShellCompDirectiveNoFileComp
+	})
+}
+
 func filterCompletionItems(items []*bitwardenv1.ItemSummary) (filtered []*bitwardenv1.ItemSummary, nameCounts map[string]int) {
 	nameCounts = make(map[string]int, len(items))
 	for _, it := range items {

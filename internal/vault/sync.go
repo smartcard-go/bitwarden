@@ -60,9 +60,12 @@ func (v *Vault) sync(ctx context.Context, force, resetIdle bool) (bool, error) {
 	}
 
 	activeCiphers := make([]bwapi.CipherResponse, 0, len(syncResp.Ciphers))
+	var trashedCiphers []bwapi.CipherResponse
 	for i := range syncResp.Ciphers {
 		if syncResp.Ciphers[i].DeletedDate == "" {
 			activeCiphers = append(activeCiphers, syncResp.Ciphers[i])
+		} else {
+			trashedCiphers = append(trashedCiphers, syncResp.Ciphers[i])
 		}
 	}
 
@@ -72,6 +75,7 @@ func (v *Vault) sync(ctx context.Context, force, resetIdle bool) (bool, error) {
 		return false, ErrLocked
 	}
 	v.rawCiphers = activeCiphers
+	v.rawTrashedCiphers = trashedCiphers
 	v.rawFolders = syncResp.Folders
 	v.rawCollections = append([]bwapi.CollectionResponse(nil), syncResp.Collections...)
 	v.lastSync = v.now()

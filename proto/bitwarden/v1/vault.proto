@@ -34,6 +34,12 @@ service VaultService {
   rpc CreateFolder(CreateFolderRequest) returns (CreateFolderResponse);
   rpc EditFolder(EditFolderRequest) returns (EditFolderResponse);
   rpc DeleteFolder(DeleteFolderRequest) returns (DeleteFolderResponse);
+  rpc ListTrash(ListTrashRequest) returns (ListTrashResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc RestoreItem(RestoreItemRequest) returns (RestoreItemResponse);
+  rpc PurgeItem(PurgeItemRequest) returns (PurgeItemResponse);
+  rpc EmptyTrash(EmptyTrashRequest) returns (EmptyTrashResponse);
 }
 
 message SyncRequest {
@@ -163,3 +169,33 @@ message DeleteFolderRequest {
 }
 
 message DeleteFolderResponse {}
+
+message ListTrashRequest {
+  string organization_id = 1;
+}
+
+message ListTrashResponse {
+  repeated ItemSummary items = 1;
+}
+
+message RestoreItemRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message RestoreItemResponse {
+  ItemDetail item = 1;
+}
+
+message PurgeItemRequest {
+  string query = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message PurgeItemResponse {}
+
+message EmptyTrashRequest {
+  string organization_id = 1;
+}
+
+message EmptyTrashResponse {
+  int32 deleted_count = 1;
+}

@@ -57,6 +57,14 @@ const (
 	VaultServiceEditFolderProcedure = "/bitwarden.v1.VaultService/EditFolder"
 	// VaultServiceDeleteFolderProcedure is the procedure name of the VaultService's DeleteFolder RPC.
 	VaultServiceDeleteFolderProcedure = "/bitwarden.v1.VaultService/DeleteFolder"
+	// VaultServiceListTrashProcedure is the procedure name of the VaultService's ListTrash RPC.
+	VaultServiceListTrashProcedure = "/bitwarden.v1.VaultService/ListTrash"
+	// VaultServiceRestoreItemProcedure is the procedure name of the VaultService's RestoreItem RPC.
+	VaultServiceRestoreItemProcedure = "/bitwarden.v1.VaultService/RestoreItem"
+	// VaultServicePurgeItemProcedure is the procedure name of the VaultService's PurgeItem RPC.
+	VaultServicePurgeItemProcedure = "/bitwarden.v1.VaultService/PurgeItem"
+	// VaultServiceEmptyTrashProcedure is the procedure name of the VaultService's EmptyTrash RPC.
+	VaultServiceEmptyTrashProcedure = "/bitwarden.v1.VaultService/EmptyTrash"
 )
 
 var (
@@ -171,6 +179,35 @@ var (
 			Procedure:  VaultServiceDeleteFolderProcedure,
 		}
 	})
+	vaultServiceListTrashSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("ListTrash"),
+			Procedure:        VaultServiceListTrashProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	vaultServiceRestoreItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("RestoreItem"),
+			Procedure:  VaultServiceRestoreItemProcedure,
+		}
+	})
+	vaultServicePurgeItemSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("PurgeItem"),
+			Procedure:  VaultServicePurgeItemProcedure,
+		}
+	})
+	vaultServiceEmptyTrashSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_bitwarden_v1_vault_proto.Services().ByName("VaultService").Methods().ByName("EmptyTrash"),
+			Procedure:  VaultServiceEmptyTrashProcedure,
+		}
+	})
 )
 
 // VaultServiceClient is a client for the bitwarden.v1.VaultService service.
@@ -190,6 +227,10 @@ type VaultServiceClient interface {
 	CreateFolder(context.Context, *v1.CreateFolderRequest) (*v1.CreateFolderResponse, error)
 	EditFolder(context.Context, *v1.EditFolderRequest) (*v1.EditFolderResponse, error)
 	DeleteFolder(context.Context, *v1.DeleteFolderRequest) (*v1.DeleteFolderResponse, error)
+	ListTrash(context.Context, *v1.ListTrashRequest) (*v1.ListTrashResponse, error)
+	RestoreItem(context.Context, *v1.RestoreItemRequest) (*v1.RestoreItemResponse, error)
+	PurgeItem(context.Context, *v1.PurgeItemRequest) (*v1.PurgeItemResponse, error)
+	EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error)
 }
 
 // NewVaultServiceClient constructs a client for the bitwarden.v1.VaultService service. Multiple
@@ -215,6 +256,10 @@ type VaultServiceHandler interface {
 	CreateFolder(context.Context, *v1.CreateFolderRequest) (*v1.CreateFolderResponse, error)
 	EditFolder(context.Context, *v1.EditFolderRequest) (*v1.EditFolderResponse, error)
 	DeleteFolder(context.Context, *v1.DeleteFolderRequest) (*v1.DeleteFolderResponse, error)
+	ListTrash(context.Context, *v1.ListTrashRequest) (*v1.ListTrashResponse, error)
+	RestoreItem(context.Context, *v1.RestoreItemRequest) (*v1.RestoreItemResponse, error)
+	PurgeItem(context.Context, *v1.PurgeItemRequest) (*v1.PurgeItemResponse, error)
+	EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error)
 }
 
 // RegisterVaultServiceHandler registers svc as the bitwarden.v1.VaultService implementation on
@@ -237,6 +282,10 @@ func RegisterVaultServiceHandler(server *connect.Server, svc VaultServiceHandler
 		connect.Method{Spec: vaultServiceCreateFolderSpec(), Handler: adapter.createFolder},
 		connect.Method{Spec: vaultServiceEditFolderSpec(), Handler: adapter.editFolder},
 		connect.Method{Spec: vaultServiceDeleteFolderSpec(), Handler: adapter.deleteFolder},
+		connect.Method{Spec: vaultServiceListTrashSpec(), Handler: adapter.listTrash},
+		connect.Method{Spec: vaultServiceRestoreItemSpec(), Handler: adapter.restoreItem},
+		connect.Method{Spec: vaultServicePurgeItemSpec(), Handler: adapter.purgeItem},
+		connect.Method{Spec: vaultServiceEmptyTrashSpec(), Handler: adapter.emptyTrash},
 	)
 }
 
@@ -301,6 +350,22 @@ func (UnimplementedVaultServiceHandler) EditFolder(context.Context, *v1.EditFold
 
 func (UnimplementedVaultServiceHandler) DeleteFolder(context.Context, *v1.DeleteFolderRequest) (*v1.DeleteFolderResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.DeleteFolder is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) ListTrash(context.Context, *v1.ListTrashRequest) (*v1.ListTrashResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.ListTrash is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) RestoreItem(context.Context, *v1.RestoreItemRequest) (*v1.RestoreItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.RestoreItem is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) PurgeItem(context.Context, *v1.PurgeItemRequest) (*v1.PurgeItemResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.PurgeItem is not implemented")
+}
+
+func (UnimplementedVaultServiceHandler) EmptyTrash(context.Context, *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "bitwarden.v1.VaultService.EmptyTrash is not implemented")
 }
 
 type vaultServiceClient struct {
@@ -422,6 +487,38 @@ func (c *vaultServiceClient) EditFolder(ctx context.Context, req *v1.EditFolderR
 func (c *vaultServiceClient) DeleteFolder(ctx context.Context, req *v1.DeleteFolderRequest) (*v1.DeleteFolderResponse, error) {
 	var res v1.DeleteFolderResponse
 	if err := c.client.CallUnary(ctx, vaultServiceDeleteFolderSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) ListTrash(ctx context.Context, req *v1.ListTrashRequest) (*v1.ListTrashResponse, error) {
+	var res v1.ListTrashResponse
+	if err := c.client.CallUnary(ctx, vaultServiceListTrashSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) RestoreItem(ctx context.Context, req *v1.RestoreItemRequest) (*v1.RestoreItemResponse, error) {
+	var res v1.RestoreItemResponse
+	if err := c.client.CallUnary(ctx, vaultServiceRestoreItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) PurgeItem(ctx context.Context, req *v1.PurgeItemRequest) (*v1.PurgeItemResponse, error) {
+	var res v1.PurgeItemResponse
+	if err := c.client.CallUnary(ctx, vaultServicePurgeItemSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *vaultServiceClient) EmptyTrash(ctx context.Context, req *v1.EmptyTrashRequest) (*v1.EmptyTrashResponse, error) {
+	var res v1.EmptyTrashResponse
+	if err := c.client.CallUnary(ctx, vaultServiceEmptyTrashSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -603,6 +700,54 @@ func (h vaultServiceHandler) deleteFolder(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.DeleteFolder(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) listTrash(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListTrashRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListTrash(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) restoreItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RestoreItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RestoreItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) purgeItem(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PurgeItemRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PurgeItem(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h vaultServiceHandler) emptyTrash(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EmptyTrashRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EmptyTrash(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -494,6 +494,33 @@ func (c *Client) DeleteCipher(ctx context.Context, accessToken, id string) error
 	return err
 }
 
+// RestoreCipher restores a soft-deleted cipher from the Bitwarden trash.
+func (c *Client) RestoreCipher(ctx context.Context, accessToken, id string) (*CipherResponse, error) {
+	return c.DoJSON[struct{}, CipherResponse](
+		ctx,
+		http.MethodPut,
+		c.endpoints.API+"/ciphers/"+url.PathEscape(id)+"/restore",
+		nil,
+		WithBearerToken(accessToken),
+	)
+}
+
+// BulkDeleteCiphers permanently deletes multiple ciphers using the official
+// Bitwarden bulk delete endpoint (DELETE /api/ciphers).
+func (c *Client) BulkDeleteCiphers(ctx context.Context, accessToken string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := c.DoJSON[BulkCipherIDsRequest, struct{}](
+		ctx,
+		http.MethodDelete,
+		c.endpoints.API+"/ciphers",
+		&BulkCipherIDsRequest{IDs: ids},
+		WithBearerToken(accessToken),
+	)
+	return err
+}
+
 // CreateFolder creates a new encrypted folder in Bitwarden.
 func (c *Client) CreateFolder(ctx context.Context, accessToken string, req *FolderRequest) (*FolderResponse, error) {
 	return c.DoJSON[FolderRequest, FolderResponse](

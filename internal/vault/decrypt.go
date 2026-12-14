@@ -65,6 +65,10 @@ type ListItemsFilter struct {
 
 // ListItems decrypts summary metadata (never passwords/secrets) for matching items.
 func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, error) {
+	return v.listCiphers(filter, false)
+}
+
+func (v *Vault) listCiphers(filter ListItemsFilter, trashed bool) ([]*bitwardenv1.ItemSummary, error) {
 	v.mu.Lock()
 	if v.state == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
 		v.mu.Unlock()
@@ -74,7 +78,11 @@ func (v *Vault) ListItems(filter ListItemsFilter) ([]*bitwardenv1.ItemSummary, e
 		v.mu.Unlock()
 		return nil, ErrLocked
 	}
-	rawCiphers := append([]bwapi.CipherResponse(nil), v.rawCiphers...)
+	src := v.rawCiphers
+	if trashed {
+		src = v.rawTrashedCiphers
+	}
+	rawCiphers := append([]bwapi.CipherResponse(nil), src...)
 	rawFolders := append([]bwapi.FolderResponse(nil), v.rawFolders...)
 	rawOrgs := append([]bwapi.ProfileOrganization(nil), v.rawOrgs...)
 	rawCols := append([]bwapi.CollectionResponse(nil), v.rawCollections...)
@@ -197,6 +205,7 @@ func buildFilteredSummary(
 		CollectionIds:    slices.Clone(c.CollectionIDs),
 		CollectionNames:  mapCollectionNames(c.CollectionIDs, colNames),
 		RevisionDate:     c.RevisionDate,
+		DeletedDate:      c.DeletedDate,
 	}, true
 }
 
@@ -565,6 +574,10 @@ func detailCipherTypeString(t bitwardenv1.CipherType) string {
 }
 
 func (v *Vault) findCipher(query string) (bwapi.CipherResponse, error) {
+	return v.findCipherIn(query, false)
+}
+
+func (v *Vault) findCipherIn(query string, trashed bool) (bwapi.CipherResponse, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return bwapi.CipherResponse{}, ErrItemNotFound
@@ -579,7 +592,11 @@ func (v *Vault) findCipher(query string) (bwapi.CipherResponse, error) {
 		v.mu.Unlock()
 		return bwapi.CipherResponse{}, ErrLocked
 	}
-	rawCiphers := append([]bwapi.CipherResponse(nil), v.rawCiphers...)
+	src := v.rawCiphers
+	if trashed {
+		src = v.rawTrashedCiphers
+	}
+	rawCiphers := append([]bwapi.CipherResponse(nil), src...)
 	userSec := v.userSymKey
 	orgSecs := make(map[string]*memsec.Secret, len(v.orgKeys))
 	maps.Copy(orgSecs, v.orgKeys)

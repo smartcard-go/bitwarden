@@ -1192,6 +1192,7 @@ type ItemSummary struct {
 	OrganizationName string                 `protobuf:"bytes,12,opt,name=organization_name,json=organizationName,proto3" json:"organization_name,omitempty"`
 	CollectionIds    []string               `protobuf:"bytes,13,rep,name=collection_ids,json=collectionIds,proto3" json:"collection_ids,omitempty"`
 	CollectionNames  []string               `protobuf:"bytes,14,rep,name=collection_names,json=collectionNames,proto3" json:"collection_names,omitempty"`
+	DeletedDate      string                 `protobuf:"bytes,15,opt,name=deleted_date,json=deletedDate,proto3" json:"deleted_date,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -1322,6 +1323,13 @@ func (x *ItemSummary) GetCollectionNames() []string {
 		return x.CollectionNames
 	}
 	return nil
+}
+
+func (x *ItemSummary) GetDeletedDate() string {
+	if x != nil {
+		return x.DeletedDate
+	}
+	return ""
 }
 
 type ItemDetail struct {
@@ -1823,7 +1831,7 @@ const file_bitwarden_v1_types_proto_rawDesc = "" +
 	"_linked_id\"X\n" +
 	"\x14PasswordHistoryEntry\x12\x1a\n" +
 	"\bpassword\x18\x01 \x01(\tR\bpassword\x12$\n" +
-	"\x0elast_used_date\x18\x02 \x01(\tR\flastUsedDate\"\xd1\x03\n" +
+	"\x0elast_used_date\x18\x02 \x01(\tR\flastUsedDate\"\xf4\x03\n" +
 	"\vItemSummary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
@@ -1840,7 +1848,8 @@ const file_bitwarden_v1_types_proto_rawDesc = "" +
 	"folderName\x12+\n" +
 	"\x11organization_name\x18\f \x01(\tR\x10organizationName\x12%\n" +
 	"\x0ecollection_ids\x18\r \x03(\tR\rcollectionIds\x12)\n" +
-	"\x10collection_names\x18\x0e \x03(\tR\x0fcollectionNames\"\xff\x05\n" +
+	"\x10collection_names\x18\x0e \x03(\tR\x0fcollectionNames\x12!\n" +
+	"\fdeleted_date\x18\x0f \x01(\tR\vdeletedDate\"\xff\x05\n" +
 	"\n" +
 	"ItemDetail\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +

@@ -463,6 +463,11 @@ type CipherCollectionsRequest struct {
 	CollectionIDs []string `json:"CollectionIds"`
 }
 
+// BulkCipherIDsRequest represents DELETE /api/ciphers bulk deletion body.
+type BulkCipherIDsRequest struct {
+	IDs []string `json:"ids"`
+}
+
 // FolderRequest represents a Bitwarden create/update folder payload.
 type FolderRequest struct {
 	Name string `json:"Name"`

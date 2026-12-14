@@ -127,13 +127,14 @@ type Vault struct {
 	prfRPID         string
 
 	// Vault cache stored encrypted in memory; decrypted on demand per RPC.
-	rawCiphers       []bwapi.CipherResponse
-	rawFolders       []bwapi.FolderResponse
-	rawOrgs          []bwapi.ProfileOrganization
-	rawCollections   []bwapi.CollectionResponse
-	lastSync         time.Time
-	lastRevisionDate string
-	syncInterval     time.Duration
+	rawCiphers        []bwapi.CipherResponse
+	rawTrashedCiphers []bwapi.CipherResponse
+	rawFolders        []bwapi.FolderResponse
+	rawOrgs           []bwapi.ProfileOrganization
+	rawCollections    []bwapi.CollectionResponse
+	lastSync          time.Time
+	lastRevisionDate  string
+	syncInterval      time.Duration
 
 	lockTimeout          time.Duration
 	lockTimer            *time.Timer

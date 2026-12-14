@@ -108,6 +108,7 @@ func (v *Vault) purgeAllLocked() {
 	v.encPRFOption = nil
 	v.prfRPID = ""
 	v.rawCiphers = nil
+	v.rawTrashedCiphers = nil
 	v.rawFolders = nil
 	v.rawOrgs = nil
 	v.rawCollections = nil

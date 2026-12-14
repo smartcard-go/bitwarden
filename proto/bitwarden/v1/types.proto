@@ -150,6 +150,7 @@ message ItemSummary {
   string organization_name = 12;
   repeated string collection_ids = 13;
   repeated string collection_names = 14;
+  string deleted_date = 15;
 }
 
 message ItemDetail {

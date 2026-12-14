@@ -392,6 +392,11 @@ func (v *Vault) DeleteItem(ctx context.Context, query string, permanent bool) er
 		}
 	}
 	v.rawCiphers = filtered
+	if !permanent {
+		trashed := existing
+		trashed.DeletedDate = v.now().UTC().Format(time.RFC3339)
+		v.rawTrashedCiphers = append(v.rawTrashedCiphers, trashed)
+	}
 	v.resetIdleTimerLocked()
 	return nil
 }
@@ -500,6 +505,11 @@ func (v *Vault) DeleteFolder(ctx context.Context, query string) error {
 	for i := range v.rawCiphers {
 		if v.rawCiphers[i].FolderID == folder.ID {
 			v.rawCiphers[i].FolderID = ""
+		}
+	}
+	for i := range v.rawTrashedCiphers {
+		if v.rawTrashedCiphers[i].FolderID == folder.ID {
+			v.rawTrashedCiphers[i].FolderID = ""
 		}
 	}
 	v.resetIdleTimerLocked()

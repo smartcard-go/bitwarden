@@ -105,6 +105,11 @@ func (a *App) wireCompletions(root *cobra.Command) {
 		_ = loginCmd.RegisterFlagCompletionFunc("auth-method", cobrax.CompleteStatic("password", "fido"))
 		_ = loginCmd.RegisterFlagCompletionFunc("region", cobrax.CompleteStatic("us", "eu"))
 	}
+	a.wireItemCompletions(root)
+	a.wireFolderOrgTrashCompletions(root)
+}
+
+func (a *App) wireItemCompletions(root *cobra.Command) {
 	if listCmd, _, err := root.Find([]string{"item", "list"}); err == nil && listCmd != nil {
 		_ = listCmd.RegisterFlagCompletionFunc("type", cobrax.CompleteStatic("login", "note", "card", "identity", "ssh"))
 		_ = listCmd.RegisterFlagCompletionFunc("folder", a.completeFolders())
@@ -134,6 +139,9 @@ func (a *App) wireCompletions(root *cobra.Command) {
 	if delCmd, _, err := root.Find([]string{"item", "delete"}); err == nil && delCmd != nil {
 		delCmd.ValidArgsFunction = a.completeItems()
 	}
+}
+
+func (a *App) wireFolderOrgTrashCompletions(root *cobra.Command) {
 	if fldEditCmd, _, err := root.Find([]string{"folder", "edit"}); err == nil && fldEditCmd != nil {
 		fldEditCmd.ValidArgsFunction = a.completeFolders()
 	}
@@ -142,6 +150,18 @@ func (a *App) wireCompletions(root *cobra.Command) {
 	}
 	if colListCmd, _, err := root.Find([]string{"collection", "list"}); err == nil && colListCmd != nil {
 		_ = colListCmd.RegisterFlagCompletionFunc("org", a.completeOrganizations())
+	}
+	if trashListCmd, _, err := root.Find([]string{"trash", "list"}); err == nil && trashListCmd != nil {
+		_ = trashListCmd.RegisterFlagCompletionFunc("org", a.completeOrganizations())
+	}
+	if trashRestoreCmd, _, err := root.Find([]string{"trash", "restore"}); err == nil && trashRestoreCmd != nil {
+		trashRestoreCmd.ValidArgsFunction = a.completeTrashItems()
+	}
+	if trashDelCmd, _, err := root.Find([]string{"trash", "delete"}); err == nil && trashDelCmd != nil {
+		trashDelCmd.ValidArgsFunction = a.completeTrashItems()
+	}
+	if trashEmptyCmd, _, err := root.Find([]string{"trash", "empty"}); err == nil && trashEmptyCmd != nil {
+		_ = trashEmptyCmd.RegisterFlagCompletionFunc("org", a.completeOrganizations())
 	}
 }
 
@@ -252,6 +272,20 @@ func attachExamples(root *cobra.Command) {
 			"bitwarden-client item delete \"Prod DB\"\n" +
 			"# Permanently delete without confirmation prompt\n" +
 			"bitwarden-client item delete \"Prod DB\" --permanent -y",
+		"trash": "bitwarden-client trash list\n" +
+			"bitwarden-client trash restore \"Prod DB\"\n" +
+			"bitwarden-client trash delete \"Prod DB\" -y\n" +
+			"bitwarden-client trash empty -y",
+		"trash list": "bitwarden-client trash list\n" +
+			"bitwarden-client trash list --org Engineering -o json",
+		"trash restore": "bitwarden-client trash restore \"Prod DB\"\n" +
+			"bitwarden-client trash restore \"Prod DB\" -o json",
+		"trash delete": "bitwarden-client trash delete \"Prod DB\"\n" +
+			"bitwarden-client trash delete \"Prod DB\" -y",
+		"trash empty": "# Empty personal trash only\n" +
+			"bitwarden-client trash empty -y\n" +
+			"# Empty trash for a specific organization\n" +
+			"bitwarden-client trash empty --org Engineering -y",
 		"folder": "bitwarden-client folder list\n" +
 			"bitwarden-client folder create Production\n" +
 			"bitwarden-client folder edit Production --name Prod\n" +

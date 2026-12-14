@@ -823,10 +823,63 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 		}
 		http.NotFound(w, r)
 	})
-	mux.HandleFunc("PUT /api/ciphers/{id}/delete", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("PUT /api/ciphers/{id}/delete", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		mu.Lock()
+		defer mu.Unlock()
+		for i := range ciphers {
+			if ciphers[i].ID == id {
+				ciphers[i].DeletedDate = "2026-12-14T17:00:00Z"
+				break
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("DELETE /api/ciphers/{id}", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("PUT /api/ciphers/{id}/restore", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		mu.Lock()
+		defer mu.Unlock()
+		for i := range ciphers {
+			if ciphers[i].ID == id {
+				ciphers[i].DeletedDate = ""
+				_ = json.MarshalWrite(w, ciphers[i])
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("DELETE /api/ciphers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		mu.Lock()
+		defer mu.Unlock()
+		out := ciphers[:0]
+		for i := range ciphers {
+			if ciphers[i].ID != id {
+				out = append(out, ciphers[i])
+			}
+		}
+		ciphers = out
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("DELETE /api/ciphers", func(w http.ResponseWriter, r *http.Request) {
+		var req bwapi.BulkCipherIDsRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		dead := make(map[string]struct{}, len(req.IDs))
+		for _, id := range req.IDs {
+			dead[id] = struct{}{}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		out := ciphers[:0]
+		for i := range ciphers {
+			if _, rm := dead[ciphers[i].ID]; !rm {
+				out = append(out, ciphers[i])
+			}
+		}
+		ciphers = out
 		w.WriteHeader(http.StatusOK)
 	})
 

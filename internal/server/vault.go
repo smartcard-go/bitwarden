@@ -154,6 +154,37 @@ func (h *vaultHandler) DeleteFolder(ctx context.Context, req *bitwardenv1.Delete
 	return &bitwardenv1.DeleteFolderResponse{}, nil
 }
 
+func (h *vaultHandler) ListTrash(_ context.Context, req *bitwardenv1.ListTrashRequest) (*bitwardenv1.ListTrashResponse, error) {
+	items, err := h.vault.ListTrash(req.OrganizationId)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.ListTrashResponse{Items: items}, nil
+}
+
+func (h *vaultHandler) RestoreItem(ctx context.Context, req *bitwardenv1.RestoreItemRequest) (*bitwardenv1.RestoreItemResponse, error) {
+	item, err := h.vault.RestoreItem(ctx, req.Query)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.RestoreItemResponse{Item: item}, nil
+}
+
+func (h *vaultHandler) PurgeItem(ctx context.Context, req *bitwardenv1.PurgeItemRequest) (*bitwardenv1.PurgeItemResponse, error) {
+	if err := h.vault.PurgeItem(ctx, req.Query); err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.PurgeItemResponse{}, nil
+}
+
+func (h *vaultHandler) EmptyTrash(ctx context.Context, req *bitwardenv1.EmptyTrashRequest) (*bitwardenv1.EmptyTrashResponse, error) {
+	count, err := h.vault.EmptyTrash(ctx, req.OrganizationId)
+	if err != nil {
+		return nil, mapVaultError(err)
+	}
+	return &bitwardenv1.EmptyTrashResponse{DeletedCount: count}, nil
+}
+
 func mapVaultError(err error) error {
 	if err == nil {
 		return nil

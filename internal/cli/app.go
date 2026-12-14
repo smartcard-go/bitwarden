@@ -23,8 +23,8 @@ import (
 
 	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
 	"github.com/smartcard-go/bitwarden/internal/config"
-	"github.com/smartcard-go/bitwarden/internal/ipc"
-	"github.com/smartcard-go/bitwarden/internal/logging"
+	"github.com/smartcard-go/clikit/logging"
+	"github.com/smartcard-go/daemonkit/ipc"
 )
 
 // App holds runtime configuration, I/O streams, prompt hooks, and RPC transport
@@ -122,7 +122,7 @@ func (a *App) rootCmd() *cobra.Command {
 
 	pf := root.PersistentFlags()
 	pf.StringVar(&a.ConfigFile, "config", "", "config file path (YAML, TOML, or JSON)")
-	pf.StringVar(&a.Socket, "socket", ipc.DefaultSocketPath(), "bitwarden-server Unix domain socket path")
+	pf.StringVar(&a.Socket, "socket", ipc.DefaultSocketPath("bitwarden-server", "bw.sock"), "bitwarden-server Unix domain socket path")
 	pf.StringVar(&a.LogLevel, "log-level", "warn", "client log level: debug, info, warn, error")
 	pf.StringVar(&a.LogFormat, "log-format", "text", "client log format: text or json")
 	pf.BoolVar(&a.JSON, "json", false, "output structured JSON")

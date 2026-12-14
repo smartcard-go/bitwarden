@@ -27,9 +27,9 @@ import (
 	"github.com/smartcard-go/bitwarden/internal/cli"
 	"github.com/smartcard-go/bitwarden/internal/config"
 	"github.com/smartcard-go/bitwarden/internal/fido"
-	"github.com/smartcard-go/bitwarden/internal/logging"
 	"github.com/smartcard-go/bitwarden/internal/server"
 	"github.com/smartcard-go/bitwarden/internal/vault"
+	"github.com/smartcard-go/clikit/logging"
 )
 
 func newTestCLISetup(t *testing.T) (func(args ...string) (string, string, error), *bytes.Buffer) {

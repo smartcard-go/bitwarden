@@ -58,9 +58,9 @@ func (h *vaultHandler) GetItemField(_ context.Context, req *bitwardenv1.GetItemF
 		return nil, mapVaultError(err)
 	}
 	return &bitwardenv1.GetItemFieldResponse{
-		Value:                 res.Value,
-		TotpPeriod:            res.TOTPPeriod,
-		TotpRemainingSeconds:  res.TOTPRemainingSeconds,
+		Value:                res.Value,
+		TotpPeriod:           res.TOTPPeriod,
+		TotpRemainingSeconds: res.TOTPRemainingSeconds,
 	}, nil
 }
 

@@ -9,19 +9,19 @@ Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic *
 
 ## Security Model
 
-1. **Kernel-verified IPC (`internal/ipc`)**:
+1. **Kernel-verified IPC (`smartcard-go/daemonkit/ipc`, `smartcard-go/daemonkit/connectipc`)**:
    - Socket parent directory is enforced `0700` owned by the current UID; the socket itself is `0600`.
    - `http.Server.ConnContext` inspects `*net.UnixConn` via `SO_PEERCRED` (Linux) / `LOCAL_PEERCRED` + `LOCAL_PEERPID` (macOS).
-   - Connect-RPC v2 `ServerInterceptor` verifies caller UID (and optional `--allow-exe` executable allowlist) on every unary and streaming RPC, emitting structured `slog` audit logs.
-2. **Memory & Process Hardening (`internal/memsec`)**:
+   - Connect-RPC v2 `ServerInterceptor` verifies caller UID (and optional `--allow-exe` executable allowlist) on every unary and streaming RPC, emitting structured `slog` audit logs, alongside direct `buf.build/go/protovalidate` request validation.
+2. **Memory & Process Hardening (`smartcard-go/daemonkit/memsec`)**:
    - `bitwarden-server` disables core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS).
    - Long-lived keys and tokens are sealed in `memguard.Enclave`s; ephemeral buffers are cleared immediately with `clear()`.
    - Supports Go 1.27 `GOEXPERIMENT=runtimesecret` (`runtime/secret.Do`) via the `goexperiment.runtimesecret` build tag.
    - Zero secrets are persisted to disk (`$XDG_STATE_HOME/bitwarden/device_id` stores only a non-secret device UUID).
-3. **Secret-Free Configuration & Logging (`internal/config`, `internal/logging`)**:
+3. **Secret-Free Configuration & Logging (`internal/config`, `smartcard-go/clikit/logging`)**:
    - `clikit/config` rejects passwords, PINs, tokens, and keys if placed in `config.yaml`.
    - `slog` wraps all handlers in a secret-redacting handler plus `Redacted` / `RedactedBytes` `LogValuer` types.
-4. **Automatic Locking (`internal/vault`, `internal/syslock`)**:
+4. **Automatic Locking (`internal/vault`, `smartcard-go/daemonkit/syslock`)**:
    - Idle timeout (`--lock-timeout`, default `15m`) plus optional hard cap (`--max-unlock-duration`).
    - Locks immediately on OS screen lock (`--lock-on-screen-lock`, default `true`: Linux `login1`/`ScreenSaver` D-Bus; macOS `CGSSessionScreenIsLocked`) and system suspend/wake (`--lock-on-sleep`, default `true`: Linux `PrepareForSleep` + wall-vs-monotonic clock-jump detector).
    - `SIGUSR1` immediately locks the daemon for custom screen-lock/idle hooks (`kill -USR1`).

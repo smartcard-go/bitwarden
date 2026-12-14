@@ -16,18 +16,18 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smartcard-go/bitwarden/internal/memsec"
+	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // Bitwarden EncString cipher type prefixes.
 const (
-	EncTypeAesCbc256B64            = 0
-	EncTypeAesCbc128HmacSha256B64  = 1
-	EncTypeAesCbc256HmacSha256B64  = 2
-	EncTypeRsa2048OaepSha256B64    = 3
-	EncTypeRsa2048OaepSha1B64      = 4
-	EncTypeRsa2048OaepSha256Hmac   = 5
-	EncTypeRsa2048OaepSha1Hmac     = 6
+	EncTypeAesCbc256B64           = 0
+	EncTypeAesCbc128HmacSha256B64 = 1
+	EncTypeAesCbc256HmacSha256B64 = 2
+	EncTypeRsa2048OaepSha256B64   = 3
+	EncTypeRsa2048OaepSha1B64     = 4
+	EncTypeRsa2048OaepSha256Hmac  = 5
+	EncTypeRsa2048OaepSha1Hmac    = 6
 )
 
 var (

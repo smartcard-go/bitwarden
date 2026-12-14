@@ -25,7 +25,7 @@ test:
 	go test -race -count=1 ./...
 
 test-secret:
-	GOEXPERIMENT=runtimesecret go test -race -count=1 ./internal/memsec ./internal/bwcrypto ./internal/vault
+	GOEXPERIMENT=runtimesecret go test -race -count=1 ./internal/bwcrypto ./internal/vault
 
 vet:
 	go vet ./...

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/smartcard-go/bitwarden/internal/memsec"
+	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // UnwrapPRFUserKey recovers the Bitwarden User Symmetric Key (and wrapped

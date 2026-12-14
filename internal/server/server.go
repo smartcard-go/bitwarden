@@ -13,11 +13,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"connectrpc.com/validate"
 
 	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
-	"github.com/smartcard-go/bitwarden/internal/ipc"
 	"github.com/smartcard-go/bitwarden/internal/vault"
+	"github.com/smartcard-go/daemonkit/connectipc"
+	"github.com/smartcard-go/daemonkit/ipc"
 )
 
 // Options configures the Connect-RPC v2 server.
@@ -33,13 +33,13 @@ type Options struct {
 // credential authorization, audit logging, and protovalidate interceptors.
 func NewConnectServer(opts Options) *connect.Server {
 	srv := connect.NewServer(
-		ipc.NewPeerAuthInterceptor(ipc.PeerAuthConfig{
+		connectipc.NewPeerAuthInterceptor(connectipc.PeerAuthConfig{
 			AllowedUID:     opts.AllowedUID,
 			AllowedExes:    opts.AllowedExes,
 			AllowInProcess: opts.AllowInProcess,
 			Logger:         opts.Logger,
 		}),
-		validate.NewServerInterceptor(),
+		connectipc.MustNewValidateInterceptor(),
 	)
 	bitwardenv1connect.RegisterAuthServiceHandler(srv, &authHandler{
 		vault:  opts.Vault,

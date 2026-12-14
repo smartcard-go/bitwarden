@@ -17,9 +17,9 @@ import (
 	"github.com/smartcard-go/bitwarden/gen/bitwarden/v1/bitwardenv1connect"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/fido"
-	"github.com/smartcard-go/bitwarden/internal/ipc"
-	"github.com/smartcard-go/bitwarden/internal/memsec"
 	"github.com/smartcard-go/bitwarden/internal/vault"
+	"github.com/smartcard-go/daemonkit/ipc"
+	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 type authHandler struct {
@@ -73,9 +73,9 @@ func (h *authHandler) LoginPassword(ctx context.Context, stream bitwardenv1conne
 		if err := stream.Send(&bitwardenv1.LoginPasswordResponse{
 			Step: &bitwardenv1.LoginPasswordResponse_TwoFactorPrompt{
 				TwoFactorPrompt: &bitwardenv1.TwoFactorPrompt{
-					Providers:                 mapProvidersToProto(tf),
+					Providers:                  mapProvidersToProto(tf),
 					WebauthnChallengeAvailable: tf.WebAuthnOptions != nil,
-					Message:                   tf.Message,
+					Message:                    tf.Message,
 				},
 			},
 		}); err != nil {
@@ -110,7 +110,26 @@ func (h *authHandler) LoginPassword(ctx context.Context, stream bitwardenv1conne
 			if rpID == "" {
 				rpID = ep.RPID
 			}
-			cb := &password2FAFidoCallbacks{stream: stream}
+			cb := &fidoStreamCallbacks{
+				selectMessage: "Select a FIDO authenticator for 2FA",
+				pinMessage:    "Enter FIDO2 PIN for 2FA",
+				send: func(ev *bitwardenv1.FidoEvent) error {
+					return stream.Send(&bitwardenv1.LoginPasswordResponse{
+						Step: &bitwardenv1.LoginPasswordResponse_FidoEvent{FidoEvent: ev},
+					})
+				},
+				recv: func() (*bitwardenv1.FidoInput, error) {
+					msg, err := stream.Receive()
+					if err != nil {
+						return nil, err
+					}
+					in := msg.GetFidoInput()
+					if in == nil {
+						return nil, connect.NewError(connect.CodeInvalidArgument, "expected fido_input")
+					}
+					return in, nil
+				},
+			}
 			res, aerr := fido.AssertWebAuthn(ctx, fido.AssertOptions{
 				DeviceSelector:   step.TwoFactorWebauthn.DeviceSelector,
 				Transport:        step.TwoFactorWebauthn.Transport,
@@ -158,7 +177,7 @@ func (h *authHandler) LoginFidoPrf(ctx context.Context, stream bitwardenv1connec
 		return connect.NewError(connect.CodeInvalidArgument, "first LoginFidoPrf message must be start")
 	}
 
-	cb := &fidoStreamCallbacks[bitwardenv1.LoginFidoPrfResponse, bitwardenv1.LoginFidoPrfRequest]{
+	cb := &fidoStreamCallbacks{
 		send: func(ev *bitwardenv1.FidoEvent) error {
 			return stream.Send(&bitwardenv1.LoginFidoPrfResponse{
 				Step: &bitwardenv1.LoginFidoPrfResponse_Event{Event: ev},
@@ -211,7 +230,7 @@ func (h *authHandler) UnlockFidoPrf(ctx context.Context, stream bitwardenv1conne
 		return connect.NewError(connect.CodeInvalidArgument, "first UnlockFidoPrf message must be start")
 	}
 
-	cb := &fidoStreamCallbacks[bitwardenv1.UnlockFidoPrfResponse, bitwardenv1.UnlockFidoPrfRequest]{
+	cb := &fidoStreamCallbacks{
 		send: func(ev *bitwardenv1.FidoEvent) error {
 			return stream.Send(&bitwardenv1.UnlockFidoPrfResponse{
 				Step: &bitwardenv1.UnlockFidoPrfResponse_Event{Event: ev},
@@ -265,16 +284,22 @@ func (h *authHandler) ListFidoDevices(ctx context.Context, req *bitwardenv1.List
 	}, nil
 }
 
-type fidoStreamCallbacks[Resp, Req any] struct {
-	send func(*bitwardenv1.FidoEvent) error
-	recv func() (*bitwardenv1.FidoInput, error)
+type fidoStreamCallbacks struct {
+	selectMessage string
+	pinMessage    string
+	send          func(*bitwardenv1.FidoEvent) error
+	recv          func() (*bitwardenv1.FidoInput, error)
 }
 
-func (c *fidoStreamCallbacks[Resp, Req]) SelectDevice(ctx context.Context, devices []fido.DeviceInfo) (ctap.DeviceDescriptor, error) {
+func (c *fidoStreamCallbacks) SelectDevice(ctx context.Context, devices []fido.DeviceInfo) (ctap.DeviceDescriptor, error) {
+	msg := c.selectMessage
+	if msg == "" {
+		msg = "Select a FIDO authenticator"
+	}
 	if err := c.send(&bitwardenv1.FidoEvent{
 		Kind:    bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_DEVICE_SELECTION,
 		Devices: fidoDevicesToProto(devices),
-		Message: "Select a FIDO authenticator",
+		Message: msg,
 	}); err != nil {
 		return ctap.DeviceDescriptor{}, err
 	}
@@ -285,11 +310,15 @@ func (c *fidoStreamCallbacks[Resp, Req]) SelectDevice(ctx context.Context, devic
 	return fido.SelectDevice(ctx, devices, in.SelectedDevice, nil)
 }
 
-func (c *fidoStreamCallbacks[Resp, Req]) RequestPIN(_ context.Context, retriesLeft int) ([]byte, error) {
+func (c *fidoStreamCallbacks) RequestPIN(_ context.Context, retriesLeft int) ([]byte, error) {
+	msg := c.pinMessage
+	if msg == "" {
+		msg = "Enter FIDO2 PIN"
+	}
 	if err := c.send(&bitwardenv1.FidoEvent{
 		Kind:        bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_PIN_REQUIRED,
 		RetriesLeft: int32(retriesLeft),
-		Message:     "Enter FIDO2 PIN",
+		Message:     msg,
 	}); err != nil {
 		return nil, err
 	}
@@ -302,91 +331,17 @@ func (c *fidoStreamCallbacks[Resp, Req]) RequestPIN(_ context.Context, retriesLe
 	return pin, nil
 }
 
-func (c *fidoStreamCallbacks[Resp, Req]) NotifyTouch(_ context.Context, message string) error {
+func (c *fidoStreamCallbacks) NotifyTouch(_ context.Context, message string) error {
 	return c.send(&bitwardenv1.FidoEvent{
 		Kind:    bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_TOUCH_REQUIRED,
 		Message: message,
 	})
 }
 
-func (c *fidoStreamCallbacks[Resp, Req]) NotifyInfo(_ context.Context, message string) error {
+func (c *fidoStreamCallbacks) NotifyInfo(_ context.Context, message string) error {
 	return c.send(&bitwardenv1.FidoEvent{
 		Kind:    bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_INFO,
 		Message: message,
-	})
-}
-
-type password2FAFidoCallbacks struct {
-	stream bitwardenv1connect.AuthServiceLoginPasswordServerStream
-}
-
-func (c *password2FAFidoCallbacks) SelectDevice(ctx context.Context, devices []fido.DeviceInfo) (ctap.DeviceDescriptor, error) {
-	if err := c.stream.Send(&bitwardenv1.LoginPasswordResponse{
-		Step: &bitwardenv1.LoginPasswordResponse_FidoEvent{
-			FidoEvent: &bitwardenv1.FidoEvent{
-				Kind:    bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_DEVICE_SELECTION,
-				Devices: fidoDevicesToProto(devices),
-				Message: "Select a FIDO authenticator for 2FA",
-			},
-		},
-	}); err != nil {
-		return ctap.DeviceDescriptor{}, err
-	}
-	msg, err := c.stream.Receive()
-	if err != nil {
-		return ctap.DeviceDescriptor{}, err
-	}
-	in := msg.GetFidoInput()
-	if in == nil {
-		return ctap.DeviceDescriptor{}, connect.NewError(connect.CodeInvalidArgument, "expected fido_input")
-	}
-	return fido.SelectDevice(ctx, devices, in.SelectedDevice, nil)
-}
-
-func (c *password2FAFidoCallbacks) RequestPIN(_ context.Context, retriesLeft int) ([]byte, error) {
-	if err := c.stream.Send(&bitwardenv1.LoginPasswordResponse{
-		Step: &bitwardenv1.LoginPasswordResponse_FidoEvent{
-			FidoEvent: &bitwardenv1.FidoEvent{
-				Kind:        bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_PIN_REQUIRED,
-				RetriesLeft: int32(retriesLeft),
-				Message:     "Enter FIDO2 PIN for 2FA",
-			},
-		},
-	}); err != nil {
-		return nil, err
-	}
-	msg, err := c.stream.Receive()
-	if err != nil {
-		return nil, err
-	}
-	in := msg.GetFidoInput()
-	if in == nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "expected fido_input")
-	}
-	pin := bytes.Clone(in.Pin)
-	memsec.WipeBytes(in.Pin)
-	return pin, nil
-}
-
-func (c *password2FAFidoCallbacks) NotifyTouch(_ context.Context, message string) error {
-	return c.stream.Send(&bitwardenv1.LoginPasswordResponse{
-		Step: &bitwardenv1.LoginPasswordResponse_FidoEvent{
-			FidoEvent: &bitwardenv1.FidoEvent{
-				Kind:    bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_TOUCH_REQUIRED,
-				Message: message,
-			},
-		},
-	})
-}
-
-func (c *password2FAFidoCallbacks) NotifyInfo(_ context.Context, message string) error {
-	return c.stream.Send(&bitwardenv1.LoginPasswordResponse{
-		Step: &bitwardenv1.LoginPasswordResponse_FidoEvent{
-			FidoEvent: &bitwardenv1.FidoEvent{
-				Kind:    bitwardenv1.FidoEventKind_FIDO_EVENT_KIND_INFO,
-				Message: message,
-			},
-		},
 	})
 }
 

@@ -10,7 +10,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -101,16 +100,7 @@ func ParseTransport(t string) (ctap.TransportKind, error) {
 	}
 }
 
-// Discover enumerates FIDO authenticators and probes GetInfo for PRF capability.
-func Discover(ctx context.Context, transport string) ([]DeviceInfo, error) {
-	kind, err := ParseTransport(transport)
-	if err != nil {
-		return nil, err
-	}
-	devs, err := webauthn.New(webauthn.WithTransport(kind)).Discover(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("fido: discover devices: %w", err)
-	}
+func fromWebAuthnDevices(devs []webauthn.DeviceInfo) []DeviceInfo {
 	out := make([]DeviceInfo, 0, len(devs))
 	for _, d := range devs {
 		di := DeviceInfo{Descriptor: d.Descriptor}
@@ -121,11 +111,25 @@ func Discover(ctx context.Context, transport string) ([]DeviceInfo, error) {
 		}
 		out = append(out, di)
 	}
-	return out, nil
+	return out
+}
+
+// Discover enumerates FIDO authenticators and probes GetInfo for PRF capability.
+func Discover(ctx context.Context, transport string) ([]DeviceInfo, error) {
+	kind, err := ParseTransport(transport)
+	if err != nil {
+		return nil, err
+	}
+	devs, err := webauthn.New(webauthn.WithTransport(kind)).Discover(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fido: discover devices: %w", err)
+	}
+	return fromWebAuthnDevices(devs), nil
 }
 
 // SelectDevice chooses a FIDO authenticator by selector (index, path, serial,
-// or unique substring) or delegates to cb.SelectDevice when ambiguous.
+// or unique substring) via ctap.SelectDevice, or delegates to cb.SelectDevice
+// when empty and multiple devices exist.
 func SelectDevice(ctx context.Context, devices []DeviceInfo, selector string, cb PromptCallbacks) (ctap.DeviceDescriptor, error) {
 	if len(devices) == 0 {
 		return ctap.DeviceDescriptor{}, ErrNoDevices
@@ -141,47 +145,11 @@ func SelectDevice(ctx context.Context, devices []DeviceInfo, selector string, cb
 		return cb.SelectDevice(ctx, devices)
 	}
 
-	// 1. Exact path or serial match.
-	for _, d := range devices {
-		if d.Descriptor.Path == sel || (d.Descriptor.Serial != "" && d.Descriptor.Serial == sel) {
-			return d.Descriptor, nil
-		}
+	descs := make([]ctap.DeviceDescriptor, len(devices))
+	for i, d := range devices {
+		descs[i] = d.Descriptor
 	}
-	// 2. Numeric index match.
-	if idx, err := strconv.Atoi(sel); err == nil {
-		for _, d := range devices {
-			if d.Descriptor.Index == idx {
-				return d.Descriptor, nil
-			}
-		}
-		if idx >= 0 && idx < len(devices) {
-			return devices[idx].Descriptor, nil
-		}
-		return ctap.DeviceDescriptor{}, fmt.Errorf("fido: no device at index %d", idx)
-	}
-	// 3. Unique case-insensitive substring match across name/path/serial/manufacturer.
-	lower := strings.ToLower(sel)
-	var matches []ctap.DeviceDescriptor
-	for _, d := range devices {
-		haystack := strings.ToLower(strings.Join([]string{
-			d.Descriptor.Name,
-			d.Descriptor.Manufacturer,
-			d.Descriptor.Serial,
-			d.Descriptor.Path,
-			string(d.Descriptor.Transport),
-		}, " "))
-		if strings.Contains(haystack, lower) {
-			matches = append(matches, d.Descriptor)
-		}
-	}
-	switch len(matches) {
-	case 0:
-		return ctap.DeviceDescriptor{}, fmt.Errorf("fido: no authenticator matches %q", sel)
-	case 1:
-		return matches[0], nil
-	default:
-		return ctap.DeviceDescriptor{}, fmt.Errorf("fido: %q matches %d authenticators; be more specific", sel, len(matches))
-	}
+	return ctap.SelectDevice(descs, sel)
 }
 
 // AssertWebAuthn performs a WebAuthn GetAssertion via smartcard-go/webauthn,
@@ -197,6 +165,10 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 		return nil, errors.New("fido: origin must not be empty")
 	}
 
+	kind, err := ParseTransport(opts.Transport)
+	if err != nil {
+		return nil, err
+	}
 	challengeBytes, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(opts.ChallengeB64URL, "="))
 	if err != nil {
 		return nil, fmt.Errorf("fido: decode challenge: %w", err)
@@ -206,28 +178,26 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 		return nil, err
 	}
 
-	devices, err := Discover(ctx, opts.Transport)
-	if err != nil {
-		return nil, err
-	}
-	desc, err := SelectDevice(ctx, devices, opts.DeviceSelector, cb)
-	if err != nil {
-		return nil, err
-	}
-
 	var attempts int
 	var touchOnce sync.Once
 	prefID := strings.TrimRight(opts.PreferredCredentialID, "=")
 
 	clientOpts := []webauthn.ClientOption{
-		webauthn.WithTransport(desc.Transport),
+		webauthn.WithTransport(kind),
 		webauthn.WithInteraction(&webauthn.Callbacks{
-			OnSelectDevice: func(_ context.Context, devs []webauthn.DeviceInfo) (webauthn.DeviceInfo, error) {
+			OnSelectDevice: func(ctx context.Context, devs []webauthn.DeviceInfo) (webauthn.DeviceInfo, error) {
 				if len(devs) == 0 {
 					return webauthn.DeviceInfo{}, ErrNoDevices
 				}
+				if cb == nil {
+					return webauthn.DeviceInfo{}, fmt.Errorf("fido: %d authenticators found; specify --device", len(devs))
+				}
+				chosen, err := cb.SelectDevice(ctx, fromWebAuthnDevices(devs))
+				if err != nil {
+					return webauthn.DeviceInfo{}, err
+				}
 				for _, d := range devs {
-					if (desc.Path != "" && d.Path == desc.Path) || (desc.Path == "" && d.Name == desc.Name) {
+					if (chosen.Path != "" && d.Path == chosen.Path) || (chosen.Path == "" && d.Name == chosen.Name) {
 						return d, nil
 					}
 				}
@@ -259,7 +229,7 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 				}
 				name := dev.Name
 				if name == "" {
-					name = desc.Name
+					name = "security key"
 				}
 				touchOnce.Do(func() {
 					_ = cb.NotifyTouch(ctx, fmt.Sprintf("Touch your security key (%s) to confirm...", name))
@@ -280,8 +250,8 @@ func AssertWebAuthn(ctx context.Context, opts AssertOptions, cb PromptCallbacks)
 			},
 		}),
 	}
-	if desc.Path != "" {
-		clientOpts = append(clientOpts, webauthn.WithDeviceSelector(desc.Path))
+	if sel := strings.TrimSpace(opts.DeviceSelector); sel != "" {
+		clientOpts = append(clientOpts, webauthn.WithDeviceSelector(sel))
 	}
 
 	uv := opts.UserVerification

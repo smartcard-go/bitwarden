@@ -29,10 +29,10 @@ import (
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
 	"github.com/smartcard-go/bitwarden/internal/fido"
-	"github.com/smartcard-go/bitwarden/internal/ipc"
-	"github.com/smartcard-go/bitwarden/internal/logging"
 	"github.com/smartcard-go/bitwarden/internal/server"
 	"github.com/smartcard-go/bitwarden/internal/vault"
+	"github.com/smartcard-go/clikit/logging"
+	"github.com/smartcard-go/daemonkit/ipc"
 )
 
 type mockBitwardenFixture struct {

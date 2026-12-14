@@ -14,8 +14,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
-	"github.com/smartcard-go/bitwarden/internal/ipc"
 	"github.com/smartcard-go/bitwarden/internal/state"
+	"github.com/smartcard-go/daemonkit/ipc"
 )
 
 const (
@@ -107,7 +107,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		configFile = os.Getenv("BITWARDEN_CONFIG")
 	}
 	defaults := map[string]any{
-		"socket":              ipc.DefaultSocketPath(),
+		"socket":              ipc.DefaultSocketPath("bitwarden-server", "bw.sock"),
 		"log-level":           "info",
 		"log-format":          "text",
 		"region":              "us",
@@ -157,7 +157,7 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 		configFile = os.Getenv("BITWARDEN_CONFIG")
 	}
 	defaults := map[string]any{
-		"socket":     ipc.DefaultSocketPath(),
+		"socket":     ipc.DefaultSocketPath("bitwarden-server", "bw.sock"),
 		"log-level":  "warn",
 		"log-format": "text",
 		"transport":  "auto",

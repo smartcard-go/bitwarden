@@ -14,7 +14,7 @@ import (
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/pbkdf2"
 
-	"github.com/smartcard-go/bitwarden/internal/memsec"
+	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // Bitwarden KDF type identifiers.

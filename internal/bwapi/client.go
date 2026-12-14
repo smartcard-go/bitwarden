@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	maxResponseBytes    = 32 << 20 // 32 MiB cap for sync responses
-	defaultClientName   = "cli"
-	defaultClientVer    = "2026.12.0"
+	maxResponseBytes  = 32 << 20 // 32 MiB cap for sync responses
+	defaultClientName = "cli"
+	defaultClientVer  = "2026.12.0"
 )
 
 // Client is a Bitwarden Identity & Vault REST client using Go 1.27 generic

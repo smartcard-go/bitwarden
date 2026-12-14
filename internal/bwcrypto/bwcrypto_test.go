@@ -157,4 +157,28 @@ func TestGenerateTOTPRFC6238Vectors(t *testing.T) {
 	if err != nil || len(code6) != 6 {
 		t.Fatalf("raw base32 TOTP = (%q, %v)", code6, err)
 	}
+
+	// RFC 6238 SHA256 & SHA512 8-digit test vectors at t=59:
+	// SHA256 secret (32 bytes = "12345678901234567890123456789012") -> "46119246"
+	// SHA512 secret (64 bytes = "1234567890...1234") -> "90693936"
+	uri256 := "otpauth://totp/Example:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA&digits=8&period=30&algorithm=SHA256"
+	code256, _, _, err := bwcrypto.GenerateTOTP(uri256, time.Unix(59, 0).UTC())
+	if err != nil || code256 != "46119246" {
+		t.Fatalf("SHA256 TOTP = (%q, %v), want 46119246", code256, err)
+	}
+
+	uri512 := "otpauth://totp/Example:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA&digits=8&period=30&algorithm=SHA512"
+	code512, _, _, err := bwcrypto.GenerateTOTP(uri512, time.Unix(59, 0).UTC())
+	if err != nil || code512 != "90693936" {
+		t.Fatalf("SHA512 TOTP = (%q, %v), want 90693936", code512, err)
+	}
+
+	// Steam Guard (steam://) must emit 5 chars from Steam alphabet and reject bad algorithms.
+	steamCode, steamPeriod, steamRem, err := bwcrypto.GenerateTOTP("steam://GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", time.Unix(59, 0).UTC())
+	if err != nil || steamCode != "PV9M4" || steamPeriod != 30 || steamRem != 1 {
+		t.Fatalf("Steam TOTP = (%q, %d, %d, %v), want (PV9M4, 30, 1, nil)", steamCode, steamPeriod, steamRem, err)
+	}
+	if _, _, _, err := bwcrypto.GenerateTOTP("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&algorithm=MD5", time.Unix(59, 0).UTC()); err == nil {
+		t.Fatal("expected error for unsupported MD5 algorithm")
+	}
 }

@@ -13,12 +13,20 @@ import (
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
-	"github.com/smartcard-go/bitwarden/internal/ipc"
-	"github.com/smartcard-go/bitwarden/internal/memsec"
 	"github.com/smartcard-go/bitwarden/internal/vault"
+	"github.com/smartcard-go/daemonkit/ipc"
+	"github.com/smartcard-go/daemonkit/memsec"
 )
 
-func TestAutoLockTimeoutWithSynctest(t *testing.T) {
+type vaultTestFixture struct {
+	email    string
+	password string
+	mux      *http.ServeMux
+}
+
+func newVaultTestFixture(t *testing.T) vaultTestFixture {
+	t.Helper()
+
 	const email = "alice@example.com"
 	const password = "master-password-123"
 	const kdfIters = 100
@@ -103,10 +111,20 @@ func TestAutoLockTimeoutWithSynctest(t *testing.T) {
 		prime.Destroy()
 	}
 
+	return vaultTestFixture{
+		email:    email,
+		password: password,
+		mux:      mux,
+	}
+}
+
+func TestAutoLockTimeoutWithSynctest(t *testing.T) {
+	fx := newVaultTestFixture(t)
+
 	synctest.Test(t, func(t *testing.T) {
 		// Use Go 1.27 httptest.NewTestServer inside the synctest bubble so its
 		// fake network listener and cleanup are owned by the bubble.
-		srv := httptest.NewTestServer(t, mux)
+		srv := httptest.NewTestServer(t, fx.mux)
 		defer srv.Close()
 
 		v := vault.New(vault.Options{
@@ -117,7 +135,7 @@ func TestAutoLockTimeoutWithSynctest(t *testing.T) {
 			HTTPClient:        srv.Client(),
 		})
 
-		pending, err := v.BeginPasswordLogin(t.Context(), email, []byte(password), "", "")
+		pending, err := v.BeginPasswordLogin(t.Context(), fx.email, []byte(fx.password), "", "")
 		if err != nil || pending != nil {
 			t.Fatalf("BeginPasswordLogin = (%v, %v)", pending, err)
 		}
@@ -147,7 +165,7 @@ func TestAutoLockTimeoutWithSynctest(t *testing.T) {
 		}
 
 		// Offline unlock works cleanly.
-		if err := v.UnlockPassword([]byte(password)); err != nil {
+		if err := v.UnlockPassword([]byte(fx.password)); err != nil {
 			t.Fatalf("UnlockPassword: %v", err)
 		}
 		v.Logout()
@@ -155,92 +173,10 @@ func TestAutoLockTimeoutWithSynctest(t *testing.T) {
 }
 
 func TestMaxUnlockDurationAndLockWithReasonWithSynctest(t *testing.T) {
-	const email = "alice@example.com"
-	const password = "master-password-123"
-	const kdfIters = 100
-
-	mk, err := bwcrypto.DeriveMasterKey([]byte(password), email, bwcrypto.KDFParams{
-		Type:       bwcrypto.KDFTypePBKDF2,
-		Iterations: kdfIters,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	expectedHash, err := bwcrypto.MasterPasswordHash(mk, []byte(password))
-	if err != nil {
-		t.Fatal(err)
-	}
-	stretched, err := bwcrypto.StretchKey(mk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stretched.Clear()
-
-	userKeyRaw := make([]byte, 64)
-	_, _ = rand.Read(userKeyRaw)
-	userSym, err := bwcrypto.ParseSymKey(userKeyRaw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer userSym.Clear()
-
-	protectedKey, err := bwcrypto.EncryptSym(userKeyRaw, stretched)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encItemName, err := bwcrypto.EncryptSym([]byte("Demo Login"), userSym)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encPassword, err := bwcrypto.EncryptSym([]byte("secret-pw"), userSym)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /identity/accounts/prelogin", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.MarshalWrite(w, bwapi.PreloginResponse{
-			Kdf:           bwcrypto.KDFTypePBKDF2,
-			KdfIterations: kdfIters,
-		})
-	})
-	mux.HandleFunc("POST /identity/connect/token", func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if r.Form.Get("password") != expectedHash {
-			http.Error(w, "invalid", http.StatusBadRequest)
-			return
-		}
-		_ = json.MarshalWrite(w, bwapi.TokenResponse{
-			AccessToken:  "access-tok",
-			RefreshToken: "refresh-tok",
-			ExpiresIn:    3600,
-			TokenType:    "Bearer",
-			Key:          protectedKey,
-		})
-	})
-	mux.HandleFunc("GET /api/sync", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.MarshalWrite(w, bwapi.SyncResponse{
-			Profile: &bwapi.ProfileResponse{ID: "u1", Email: email},
-			Ciphers: []bwapi.CipherResponse{{
-				ID:   "c1",
-				Type: 1,
-				Name: encItemName,
-				Login: &bwapi.LoginAPI{
-					Password: encPassword,
-				},
-			}},
-		})
-	})
-
-	if prime, err := memsec.NewSecret([]byte("prime-memguard")); err == nil {
-		prime.Destroy()
-	}
+	fx := newVaultTestFixture(t)
 
 	synctest.Test(t, func(t *testing.T) {
-		srv := httptest.NewTestServer(t, mux)
+		srv := httptest.NewTestServer(t, fx.mux)
 		defer srv.Close()
 
 		v := vault.New(vault.Options{
@@ -253,7 +189,7 @@ func TestMaxUnlockDurationAndLockWithReasonWithSynctest(t *testing.T) {
 		})
 
 		unlockTime := time.Now()
-		pending, err := v.BeginPasswordLogin(t.Context(), email, []byte(password), "", "")
+		pending, err := v.BeginPasswordLogin(t.Context(), fx.email, []byte(fx.password), "", "")
 		if err != nil || pending != nil {
 			t.Fatalf("BeginPasswordLogin = (%v, %v)", pending, err)
 		}
@@ -290,7 +226,7 @@ func TestMaxUnlockDurationAndLockWithReasonWithSynctest(t *testing.T) {
 		}
 
 		// Unlock offline, then verify LockWithReason locks idempotently.
-		if err := v.UnlockPassword([]byte(password)); err != nil {
+		if err := v.UnlockPassword([]byte(fx.password)); err != nil {
 			t.Fatalf("UnlockPassword: %v", err)
 		}
 		v.LockWithReason("screen_lock")

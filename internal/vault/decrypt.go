@@ -7,7 +7,7 @@ import (
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
 	"github.com/smartcard-go/bitwarden/internal/bwcrypto"
-	"github.com/smartcard-go/bitwarden/internal/memsec"
+	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 // ListFolders returns all decrypted vault folders.
@@ -186,9 +186,9 @@ func (v *Vault) GetItem(query string) (*bitwardenv1.ItemDetail, error) {
 
 // FieldValue holds a resolved item field (and TOTP timing metadata if applicable).
 type FieldValue struct {
-	Value                 string
-	TOTPPeriod            int32
-	TOTPRemainingSeconds  int32
+	Value                string
+	TOTPPeriod           int32
+	TOTPRemainingSeconds int32
 }
 
 // GetItemField decrypts a single field ("password", "username", "totp", "notes",

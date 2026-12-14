@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
-	"github.com/smartcard-go/bitwarden/internal/memsec"
+	"github.com/smartcard-go/daemonkit/memsec"
 )
 
 type statusJSON struct {
@@ -297,54 +297,91 @@ func (a *App) promptTwoFactor(p *bitwardenv1.TwoFactorPrompt, fidoDevice, fidoTr
 	}, nil
 }
 
-func (a *App) loginFidoPrf(ctx context.Context, device, transport, serverURL, region string) error {
-	auth, _ := a.clients()
-	stream, err := auth.LoginFidoPrf(ctx)
-	if err != nil {
-		return err
-	}
+type fidoBidiStream[Req, Resp any] interface {
+	Send(*Req) error
+	Receive() (*Resp, error)
+	CloseSend() error
+	Close() error
+}
+
+func runFidoBidiStream[Req, Resp any](
+	a *App,
+	stream fidoBidiStream[Req, Resp],
+	start *Req,
+	wrapInput func(*bitwardenv1.FidoInput) *Req,
+	extract func(*Resp) (*bitwardenv1.FidoEvent, *bitwardenv1.AuthStatus, bool),
+	opName string,
+) error {
 	defer func() { _ = stream.Close() }()
 
-	if err := stream.Send(&bitwardenv1.LoginFidoPrfRequest{
-		Step: &bitwardenv1.LoginFidoPrfRequest_Start{
-			Start: &bitwardenv1.FidoStart{
-				DeviceSelector: device,
-				Transport:      transport,
-				ServerUrl:      serverURL,
-				Region:         region,
-			},
-		},
-	}); err != nil {
+	if err := stream.Send(start); err != nil {
 		return err
 	}
 
 	for {
 		resp, err := stream.Receive()
 		if errors.Is(err, io.EOF) {
-			return errors.New("server closed FIDO login stream unexpectedly")
+			return fmt.Errorf("server closed %s stream unexpectedly", opName)
 		}
 		if err != nil {
 			return err
 		}
 
-		switch step := resp.Step.(type) {
-		case *bitwardenv1.LoginFidoPrfResponse_Event:
-			in, err := a.handleFidoEvent(step.Event)
+		ev, complete, done := extract(resp)
+		if done {
+			_ = stream.CloseSend()
+			return a.renderStatus(complete)
+		}
+		if ev != nil {
+			in, err := a.handleFidoEvent(ev)
 			if err != nil {
 				return err
 			}
 			if in != nil {
-				if err := stream.Send(&bitwardenv1.LoginFidoPrfRequest{
-					Step: &bitwardenv1.LoginFidoPrfRequest_Input{Input: in},
-				}); err != nil {
+				if err := stream.Send(wrapInput(in)); err != nil {
 					return err
 				}
 			}
-		case *bitwardenv1.LoginFidoPrfResponse_Complete:
-			_ = stream.CloseSend()
-			return a.renderStatus(step.Complete)
 		}
 	}
+}
+
+func (a *App) loginFidoPrf(ctx context.Context, device, transport, serverURL, region string) error {
+	auth, _ := a.clients()
+	stream, err := auth.LoginFidoPrf(ctx)
+	if err != nil {
+		return err
+	}
+	return runFidoBidiStream(
+		a,
+		stream,
+		&bitwardenv1.LoginFidoPrfRequest{
+			Step: &bitwardenv1.LoginFidoPrfRequest_Start{
+				Start: &bitwardenv1.FidoStart{
+					DeviceSelector: device,
+					Transport:      transport,
+					ServerUrl:      serverURL,
+					Region:         region,
+				},
+			},
+		},
+		func(in *bitwardenv1.FidoInput) *bitwardenv1.LoginFidoPrfRequest {
+			return &bitwardenv1.LoginFidoPrfRequest{
+				Step: &bitwardenv1.LoginFidoPrfRequest_Input{Input: in},
+			}
+		},
+		func(resp *bitwardenv1.LoginFidoPrfResponse) (*bitwardenv1.FidoEvent, *bitwardenv1.AuthStatus, bool) {
+			switch step := resp.Step.(type) {
+			case *bitwardenv1.LoginFidoPrfResponse_Event:
+				return step.Event, nil, false
+			case *bitwardenv1.LoginFidoPrfResponse_Complete:
+				return nil, step.Complete, true
+			default:
+				return nil, nil, false
+			}
+		},
+		"FIDO login",
+	)
 }
 
 func (a *App) unlockCmd() *cobra.Command {
@@ -424,46 +461,34 @@ func (a *App) unlockFidoPrf(ctx context.Context, device, transport string) error
 	if err != nil {
 		return err
 	}
-	defer func() { _ = stream.Close() }()
-
-	if err := stream.Send(&bitwardenv1.UnlockFidoPrfRequest{
-		Step: &bitwardenv1.UnlockFidoPrfRequest_Start{
-			Start: &bitwardenv1.FidoUnlockStart{
-				DeviceSelector: device,
-				Transport:      transport,
+	return runFidoBidiStream(
+		a,
+		stream,
+		&bitwardenv1.UnlockFidoPrfRequest{
+			Step: &bitwardenv1.UnlockFidoPrfRequest_Start{
+				Start: &bitwardenv1.FidoUnlockStart{
+					DeviceSelector: device,
+					Transport:      transport,
+				},
 			},
 		},
-	}); err != nil {
-		return err
-	}
-
-	for {
-		resp, err := stream.Receive()
-		if errors.Is(err, io.EOF) {
-			return errors.New("server closed FIDO unlock stream unexpectedly")
-		}
-		if err != nil {
-			return err
-		}
-
-		switch step := resp.Step.(type) {
-		case *bitwardenv1.UnlockFidoPrfResponse_Event:
-			in, err := a.handleFidoEvent(step.Event)
-			if err != nil {
-				return err
+		func(in *bitwardenv1.FidoInput) *bitwardenv1.UnlockFidoPrfRequest {
+			return &bitwardenv1.UnlockFidoPrfRequest{
+				Step: &bitwardenv1.UnlockFidoPrfRequest_Input{Input: in},
 			}
-			if in != nil {
-				if err := stream.Send(&bitwardenv1.UnlockFidoPrfRequest{
-					Step: &bitwardenv1.UnlockFidoPrfRequest_Input{Input: in},
-				}); err != nil {
-					return err
-				}
+		},
+		func(resp *bitwardenv1.UnlockFidoPrfResponse) (*bitwardenv1.FidoEvent, *bitwardenv1.AuthStatus, bool) {
+			switch step := resp.Step.(type) {
+			case *bitwardenv1.UnlockFidoPrfResponse_Event:
+				return step.Event, nil, false
+			case *bitwardenv1.UnlockFidoPrfResponse_Complete:
+				return nil, step.Complete, true
+			default:
+				return nil, nil, false
 			}
-		case *bitwardenv1.UnlockFidoPrfResponse_Complete:
-			_ = stream.CloseSend()
-			return a.renderStatus(step.Complete)
-		}
-	}
+		},
+		"FIDO unlock",
+	)
 }
 
 func (a *App) handleFidoEvent(ev *bitwardenv1.FidoEvent) (*bitwardenv1.FidoInput, error) {

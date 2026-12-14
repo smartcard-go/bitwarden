@@ -12,17 +12,17 @@ import (
 
 	"github.com/smartcard-go/clikit/clierr"
 	"github.com/smartcard-go/clikit/cobrax"
+	"github.com/smartcard-go/clikit/logging"
 	"github.com/smartcard-go/clikit/sheet"
 	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/bitwarden/internal/config"
-	"github.com/smartcard-go/bitwarden/internal/ipc"
-	"github.com/smartcard-go/bitwarden/internal/logging"
-	"github.com/smartcard-go/bitwarden/internal/memsec"
 	"github.com/smartcard-go/bitwarden/internal/server"
 	"github.com/smartcard-go/bitwarden/internal/state"
-	"github.com/smartcard-go/bitwarden/internal/syslock"
 	"github.com/smartcard-go/bitwarden/internal/vault"
+	"github.com/smartcard-go/daemonkit/ipc"
+	"github.com/smartcard-go/daemonkit/memsec"
+	"github.com/smartcard-go/daemonkit/syslock"
 )
 
 var (
@@ -38,18 +38,7 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	root := newRootCmd()
-	err := cobrax.Execute(ctx, root, args, root.ErrOrStderr())
-	if err == nil {
-		return clierr.ExitOK
-	}
-	if err == cobrax.ErrHelpShown {
-		return clierr.ExitUsage
-	}
-	if msg := clierr.Reason(err); msg != "" {
-		_, _ = fmt.Fprintf(root.ErrOrStderr(), "%s: %s\n", root.Name(), msg)
-	}
-	return clierr.ExitCode(err)
+	return cobrax.MainContext(ctx, newRootCmd(), args)
 }
 
 type flags struct {
@@ -84,7 +73,7 @@ func newRootCmd() *cobra.Command {
 
 	pf := root.PersistentFlags()
 	pf.StringVar(&f.configFile, "config", "", "config file path (YAML, TOML, or JSON)")
-	pf.StringVar(&f.socket, "socket", ipc.DefaultSocketPath(), "Unix domain socket path")
+	pf.StringVar(&f.socket, "socket", ipc.DefaultSocketPath("bitwarden-server", "bw.sock"), "Unix domain socket path")
 	pf.StringVar(&f.logLevel, "log-level", "info", "log level: debug, info, warn, error")
 	pf.StringVar(&f.logFormat, "log-format", "text", "log format: text or json")
 	pf.StringVar(&f.serverURL, "server-url", "", "custom Bitwarden or Vaultwarden base URL")

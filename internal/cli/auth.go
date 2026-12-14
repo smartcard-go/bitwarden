@@ -146,14 +146,7 @@ func (a *App) loginCmd() *cobra.Command {
 				region = a.Config.Region
 			}
 
-			switch strings.ToLower(strings.TrimSpace(authMethod)) {
-			case "", "password":
-				return a.wrapRPCError(a.loginPassword(cmd.Context(), email, serverURL, region, a.Config.FidoDevice, a.Config.FidoTransport))
-			case "fido":
-				return a.wrapRPCError(a.loginFidoPrf(cmd.Context(), a.Config.FidoDevice, a.Config.FidoTransport, serverURL, region))
-			default:
-				return clierr.Usage("unknown auth-method %q (want password or fido)", authMethod)
-			}
+			return a.wrapRPCError(a.loginWithMethod(cmd.Context(), authMethod, email, serverURL, region, true))
 		},
 	}
 
@@ -165,7 +158,18 @@ func (a *App) loginCmd() *cobra.Command {
 	return cmd
 }
 
-func (a *App) loginPassword(ctx context.Context, email, serverURL, region, fidoDevice, fidoTransport string) error {
+func (a *App) loginWithMethod(ctx context.Context, authMethod, email, serverURL, region string, render bool) error {
+	switch strings.ToLower(strings.TrimSpace(authMethod)) {
+	case "", "password":
+		return a.loginPassword(ctx, email, serverURL, region, a.Config.FidoDevice, a.Config.FidoTransport, render)
+	case "fido":
+		return a.loginFidoPrf(ctx, a.Config.FidoDevice, a.Config.FidoTransport, serverURL, region, render)
+	default:
+		return clierr.Usage("unknown auth-method %q (want password or fido)", authMethod)
+	}
+}
+
+func (a *App) loginPassword(ctx context.Context, email, serverURL, region, fidoDevice, fidoTransport string, render bool) error {
 	if strings.TrimSpace(email) == "" {
 		var err error
 		email, err = a.AskLine("Email address: ")
@@ -206,7 +210,7 @@ func (a *App) loginPassword(ctx context.Context, email, serverURL, region, fidoD
 		return err
 	}
 
-	return a.drivePasswordLoginStream(stream, fidoDevice, fidoTransport)
+	return a.drivePasswordLoginStream(stream, fidoDevice, fidoTransport, render)
 }
 
 func (a *App) drivePasswordLoginStream(
@@ -216,6 +220,7 @@ func (a *App) drivePasswordLoginStream(
 		CloseSend() error
 	},
 	fidoDevice, fidoTransport string,
+	render bool,
 ) error {
 	for {
 		resp, err := stream.Receive()
@@ -249,6 +254,9 @@ func (a *App) drivePasswordLoginStream(
 			}
 		case *bitwardenv1.LoginPasswordResponse_Complete:
 			_ = stream.CloseSend()
+			if !render {
+				return nil
+			}
 			return a.renderStatus(step.Complete)
 		}
 	}
@@ -354,7 +362,7 @@ func runFidoBidiStream[Req, Resp any](
 	}
 }
 
-func (a *App) loginFidoPrf(ctx context.Context, device, transport, serverURL, region string) error {
+func (a *App) loginFidoPrf(ctx context.Context, device, transport, serverURL, region string, render bool) error {
 	auth, _ := a.clients()
 	stream, err := auth.LoginFidoPrf(ctx)
 	if err != nil {
@@ -389,7 +397,7 @@ func (a *App) loginFidoPrf(ctx context.Context, device, transport, serverURL, re
 			}
 		},
 		"FIDO login",
-		true,
+		render,
 	)
 }
 
@@ -406,6 +414,12 @@ func (a *App) unlockCmd() *cobra.Command {
 			if err != nil {
 				return a.wrapRPCError(err)
 			}
+			if stResp.Status != nil && stResp.Status.State == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
+				return clierr.Explain(`not logged in — run "bitwarden-client login"`, errors.New("not logged in"))
+			}
+			if stResp.Status != nil && stResp.Status.State == bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
+				return a.renderStatus(stResp.Status)
+			}
 			if stResp.Status != nil && stResp.Status.AuthMethod == bitwardenv1.AuthMethod_AUTH_METHOD_FIDO_PRF {
 				return a.wrapRPCError(a.unlockFidoPrf(cmd.Context(), a.Config.FidoDevice, a.Config.FidoTransport, true))
 			}
@@ -414,7 +428,7 @@ func (a *App) unlockCmd() *cobra.Command {
 	}
 }
 
-func (a *App) unlockQuiet(parent context.Context) error {
+func (a *App) unlockQuiet(parent context.Context, unauthenticated bool) error {
 	auth, _ := a.clients()
 	ctx, cancel := a.rpcContext(parent)
 	stResp, err := auth.Status(ctx, &bitwardenv1.StatusRequest{})
@@ -422,11 +436,16 @@ func (a *App) unlockQuiet(parent context.Context) error {
 	if err != nil {
 		return err
 	}
+	if stResp.Status != nil && stResp.Status.State == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
+		_, _ = fmt.Fprintln(a.Err, "Not logged in; logging in...")
+		return a.loginWithMethod(parent, a.Config.AuthMethod, a.Config.Email, a.Config.ServerURL, a.Config.Region, false)
+	}
+	if unauthenticated {
+		_, _ = fmt.Fprintln(a.Err, "Session expired; logging in...")
+		return a.loginWithMethod(parent, a.Config.AuthMethod, a.Config.Email, a.Config.ServerURL, a.Config.Region, false)
+	}
 	if stResp.Status != nil && stResp.Status.State == bitwardenv1.AuthState_AUTH_STATE_UNLOCKED {
 		return nil
-	}
-	if stResp.Status != nil && stResp.Status.State == bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
-		return clierr.Explain(`not logged in — run "bitwarden-client login"`, errors.New("not logged in"))
 	}
 
 	_, _ = fmt.Fprintln(a.Err, "Vault is locked; unlocking...")

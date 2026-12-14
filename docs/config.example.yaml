@@ -29,5 +29,5 @@ client:
   fido-transport: auto # auto, hid, or nfc
   timeout: 30s
   copy-ttl: 30s # auto-clear clipboard after --copy (0s disables)
-  auto-unlock: false # prompt to unlock automatically when vault is locked
+  auto-unlock: false # prompt to unlock or log in automatically when vault is locked or logged out
   output: text # text, json, or yaml

@@ -10,6 +10,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/smartcard-go/clikit/clierr"
+	"github.com/spf13/cobra"
 )
 
 func TestExitCodeAndErrorWrapping(t *testing.T) {
@@ -35,7 +36,8 @@ func TestExitCodeAndErrorWrapping(t *testing.T) {
 	}
 
 	unauthErr := app.wrapRPCError(connect.NewError(connect.CodeUnauthenticated, "logged out"))
-	if !strings.Contains(clierr.Reason(unauthErr), "bitwarden-client login") {
+	if !strings.Contains(clierr.Reason(unauthErr), "bitwarden-client login") ||
+		!strings.Contains(clierr.Reason(unauthErr), "--auto-unlock") {
 		t.Fatalf("wrapRPCError(unauth) reason = %q", clierr.Reason(unauthErr))
 	}
 	if !errors.Is(unauthErr, unauthErr) || clierr.ExitCode(unauthErr, classifyError) != clierr.ExitAuth {
@@ -95,4 +97,21 @@ func TestMaskingWriterAndEnvFileParser(t *testing.T) {
 	if out.String() != want {
 		t.Fatalf("masked output = %q, want %q", out.String(), want)
 	}
+}
+
+func TestAllClientCommandsHaveExamples(t *testing.T) {
+	root := NewApp().rootCmd()
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		if cmd.Hidden || cmd.Name() == "help" || cmd.Name() == "completion" {
+			return
+		}
+		if strings.TrimSpace(cmd.Example) == "" {
+			t.Errorf("command %q is missing Usage Examples", cmd.CommandPath())
+		}
+		for _, sub := range cmd.Commands() {
+			walk(sub)
+		}
+	}
+	walk(root)
 }

@@ -155,7 +155,7 @@ func (a *App) rootCmd() *cobra.Command {
 	pf.StringVar(&a.FidoDevice, "fido-device", "", "FIDO2 authenticator index, path, serial, or name")
 	pf.DurationVar(&a.Timeout, "timeout", 30*time.Second, "RPC timeout for unary requests")
 	pf.DurationVar(&a.CopyTTL, "copy-ttl", 30*time.Second, "clipboard auto-clear delay for --copy (0 disables)")
-	pf.BoolVar(&a.AutoUnlock, "auto-unlock", false, "automatically prompt to unlock the vault if locked")
+	pf.BoolVar(&a.AutoUnlock, "auto-unlock", false, "automatically prompt to unlock or log in if the vault is locked or logged out")
 
 	root.AddCommand(
 		a.statusCmd(),
@@ -266,13 +266,24 @@ func (a *App) wrapRPCError(err error) error {
 		}
 	case connect.CodeUnauthenticated:
 		return clierr.Explain(
-			`not logged in — run "bitwarden-client login"`,
+			`not logged in — run "bitwarden-client login" (or pass --auto-unlock)`,
 			err,
 		)
 	default:
 		return err
 	}
 	return err
+}
+
+func isAutoUnlockableError(err error) bool {
+	switch connect.CodeOf(err) {
+	case connect.CodeUnauthenticated:
+		return true
+	case connect.CodeFailedPrecondition:
+		return strings.Contains(strings.ToLower(err.Error()), "locked")
+	default:
+		return false
+	}
 }
 
 func withAutoUnlock[T any](parent context.Context, a *App, fn func(context.Context) (T, error)) (T, error) {
@@ -282,10 +293,8 @@ func withAutoUnlock[T any](parent context.Context, a *App, fn func(context.Conte
 	if err == nil {
 		return res, nil
 	}
-	if a.Config.AutoUnlock &&
-		connect.CodeOf(err) == connect.CodeFailedPrecondition &&
-		strings.Contains(strings.ToLower(err.Error()), "locked") {
-		if uerr := a.unlockQuiet(parent); uerr != nil {
+	if a.Config.AutoUnlock && isAutoUnlockableError(err) {
+		if uerr := a.unlockQuiet(parent, connect.CodeOf(err) == connect.CodeUnauthenticated); uerr != nil {
 			var zero T
 			return zero, a.wrapRPCError(uerr)
 		}

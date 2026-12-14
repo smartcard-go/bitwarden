@@ -132,23 +132,124 @@ func (a *App) wireCompletions(root *cobra.Command) {
 }
 
 func attachExamples(root *cobra.Command) {
-	//nolint:gosec // CLI usage examples, not real credentials.
 	examples := map[string]string{
-		"status":              "bitwarden-client status\nbitwarden-client status -o json\nbitwarden-client status -o yaml",
-		"login":               "bitwarden-client login --email alice@example.com\nbitwarden-client login --auth-method fido",
-		"unlock":              "bitwarden-client unlock",
-		"run":                 "TOKEN=\"bw://GitHub/fields.API_TOKEN\" bitwarden-client run -- printenv TOKEN\nbitwarden-client run --env-file .env.bw -- docker compose up",
-		"generate password":   "bitwarden-client generate password -l 32\nbitwarden-client generate password --copy",
-		"generate passphrase": "bitwarden-client generate passphrase -w 6 --capitalize --copy",
-		"git-credential":      "git config --global credential.helper 'bitwarden-client git-credential'",
-		"doctor":              "bitwarden-client doctor\nbitwarden-client doctor -o json",
-		"item list":           "bitwarden-client item list --type login -o yaml\nbitwarden-client item list --search github --type ssh",
-		"item get":            "bitwarden-client item get \"GitHub\" -o yaml\nbitwarden-client item get \"GitHub\" -f password --copy\nbitwarden-client item get \"GitHub\" -f totp",
-		"item create":         "bitwarden-client generate password | bitwarden-client item create \"Prod DB\" --folder Production --username pgadmin --password -\nbitwarden-client item create \"Deploy Key\" --type ssh --private-key-file ~/.ssh/id_ed25519",
-		"item edit":           "bitwarden-client item edit \"Prod DB\" --notes rotated\nbitwarden-client item edit \"Prod DB\" --field env=staging",
-		"item delete":         "bitwarden-client item delete \"Prod DB\"\nbitwarden-client item delete \"Prod DB\" --permanent",
-		"folder create":       "bitwarden-client folder create Production",
-		"fido list":           "bitwarden-client fido list --fido-transport hid",
+		"": "# Start the background daemon first (in another terminal or service)\n" +
+			"bitwarden-server serve\n" +
+			"# Authenticate with master password or FIDO2 PRF passkey\n" +
+			"bitwarden-client login --email alice@example.com\n" +
+			"bitwarden-client login --auth-method fido\n" +
+			"# Check session state and sync vault (auto-logging in or unlocking if needed)\n" +
+			"bitwarden-client status\n" +
+			"bitwarden-client sync --auto-unlock\n" +
+			"# Search items, extract a single field/TOTP, or inject secrets into a process\n" +
+			"bitwarden-client item list --search github\n" +
+			"bitwarden-client item get \"GitHub\" -f password --copy\n" +
+			"bitwarden-client item get \"GitHub\" -f totp\n" +
+			"TOKEN=\"bw://GitHub/fields.API_TOKEN\" bitwarden-client run -- printenv TOKEN",
+		"status": "bitwarden-client status\n" +
+			"bitwarden-client status -o json\n" +
+			"bitwarden-client status -o yaml",
+		"login": "# Interactive master password login (prompts for password and 2FA if enabled)\n" +
+			"bitwarden-client login --email alice@example.com\n" +
+			"bitwarden-client login --email alice@example.com --region eu\n" +
+			"bitwarden-client login --email alice@example.com --server-url https://vault.example.com\n" +
+			"# Passwordless FIDO2 WebAuthn PRF login over USB HID or NFC\n" +
+			"bitwarden-client login --auth-method fido\n" +
+			"bitwarden-client login --auth-method fido --fido-transport nfc --fido-device 0",
+		"unlock": "# Unlock a locked session (requires an active logged-in session in bitwarden-server)\n" +
+			"bitwarden-client unlock\n" +
+			"bitwarden-client unlock --fido-transport hid\n" +
+			"bitwarden-client unlock -o json",
+		"lock": "# Destroy decrypted key enclaves in bitwarden-server while keeping encrypted cache\n" +
+			"bitwarden-client lock\n" +
+			"bitwarden-client lock -o json",
+		"logout": "# Purge all keys, OAuth tokens, and cached vault data from bitwarden-server\n" +
+			"bitwarden-client logout\n" +
+			"bitwarden-client logout -o json",
+		"sync": "# Conditional sync (uses /accounts/revision-date when unchanged)\n" +
+			"bitwarden-client sync\n" +
+			"# Automatically log in or unlock if needed, and force a full sync\n" +
+			"bitwarden-client sync --auto-unlock\n" +
+			"bitwarden-client sync --auto-unlock --force -o json",
+		"run": "# Resolve bw://<item>/<field> references from environment variables\n" +
+			"TOKEN=\"bw://GitHub/fields.API_TOKEN\" bitwarden-client run -- printenv TOKEN\n" +
+			"# Load references from a dotenv file and auto-unlock/login if needed\n" +
+			"bitwarden-client run --auto-unlock --env-file .env.bw -- docker compose up\n" +
+			"# Disable [REDACTED] stdout/stderr masking when passing secrets to tools directly\n" +
+			"DB_PASS=\"bw://Prod DB/password\" bitwarden-client run --no-masking -- env",
+		"generate": "bitwarden-client generate password -l 32\n" +
+			"bitwarden-client generate password -l 24 --avoid-ambiguous --copy\n" +
+			"bitwarden-client generate passphrase -w 6 --capitalize --copy",
+		"generate password": "bitwarden-client generate password -l 32\n" +
+			"bitwarden-client generate password -l 20 --no-symbols --avoid-ambiguous\n" +
+			"bitwarden-client generate password -l 32 --copy\n" +
+			"bitwarden-client generate password -l 24 -o json",
+		"generate passphrase": "bitwarden-client generate passphrase -w 6 --capitalize --copy\n" +
+			"bitwarden-client generate passphrase -w 5 --separator _ --include-number\n" +
+			"bitwarden-client generate passphrase -w 4 -o json",
+		"git-credential": "# Register bitwarden-client as your global read-only Git credential helper\n" +
+			"git config --global credential.helper 'bitwarden-client git-credential'\n" +
+			"# Optionally enable automatic login/unlock on Git HTTPS prompts\n" +
+			"git config --global credential.helper 'bitwarden-client git-credential --auto-unlock'\n" +
+			"# Test resolving a Git host from stdin manually\n" +
+			"printf 'protocol=https\\nhost=github.com\\n\\n' | bitwarden-client git-credential get",
+		"doctor": "# Verify config, Unix socket permissions, server health, SSH agent, FIDO2, and clipboard\n" +
+			"bitwarden-client doctor\n" +
+			"bitwarden-client doctor -o json",
+		"item": "bitwarden-client item list --type login\n" +
+			"bitwarden-client item get \"GitHub\" -f password --copy\n" +
+			"bitwarden-client item create \"Prod DB\" --username pgadmin --password -\n" +
+			"bitwarden-client item edit \"Prod DB\" --field env=staging\n" +
+			"bitwarden-client item delete \"Prod DB\"",
+		"item list": "bitwarden-client item list\n" +
+			"bitwarden-client item list --type login -o yaml\n" +
+			"bitwarden-client item list --search github --type ssh\n" +
+			"bitwarden-client item list --folder Production --favorite -o json",
+		"item get": "# Display full item details (masked secrets unless --show-password) or structured output\n" +
+			"bitwarden-client item get \"GitHub\"\n" +
+			"bitwarden-client item get \"GitHub\" --show-password\n" +
+			"bitwarden-client item get \"GitHub\" -o yaml\n" +
+			"# Extract a single field, TOTP code, custom field, or SSH key\n" +
+			"bitwarden-client item get \"GitHub\" -f password --copy\n" +
+			"bitwarden-client item get \"GitHub\" -f totp\n" +
+			"bitwarden-client item get \"GitHub\" -f fields.API_TOKEN\n" +
+			"bitwarden-client item get \"Deploy Key\" -f ssh.public_key\n" +
+			"bitwarden-client item get \"GitHub\" --auto-unlock -f password",
+		"item create": "# Pipe a newly generated password on stdin so it never enters shell history\n" +
+			"bitwarden-client generate password | bitwarden-client item create \"Prod DB\" --folder Production --username pgadmin --password -\n" +
+			"# Store a secure note or SSH key pair\n" +
+			"bitwarden-client item create \"Runbook\" --type note --notes \"Rotate quarterly\"\n" +
+			"bitwarden-client item create \"Deploy Key\" --type ssh --private-key-file ~/.ssh/id_ed25519\n" +
+			"# Create a login with custom hidden fields read from stdin\n" +
+			"bitwarden-client item create \"Stripe API\" --username svc --hidden-field secret_key=-",
+		"item edit": "bitwarden-client item edit \"Prod DB\" --notes rotated\n" +
+			"bitwarden-client item edit \"Prod DB\" --folder Staging --favorite=true\n" +
+			"bitwarden-client item edit \"Prod DB\" --field env=staging --remove-field legacy_key\n" +
+			"bitwarden-client generate password | bitwarden-client item edit \"Prod DB\" --password -",
+		"item delete": "# Move item to Bitwarden trash (recoverable)\n" +
+			"bitwarden-client item delete \"Prod DB\"\n" +
+			"# Permanently delete without confirmation prompt\n" +
+			"bitwarden-client item delete \"Prod DB\" --permanent -y",
+		"folder": "bitwarden-client folder list\n" +
+			"bitwarden-client folder create Production\n" +
+			"bitwarden-client folder delete Production -y",
+		"folder list": "bitwarden-client folder list\n" +
+			"bitwarden-client folder list -o json",
+		"folder create": "bitwarden-client folder create Production\n" +
+			"bitwarden-client folder create Production -o json",
+		"folder delete": "bitwarden-client folder delete Production\n" +
+			"bitwarden-client folder delete Production -y",
+		"fido": "bitwarden-client fido list\n" +
+			"bitwarden-client fido list --fido-transport hid -o json",
+		"fido list": "bitwarden-client fido list\n" +
+			"bitwarden-client fido list --fido-transport hid\n" +
+			"bitwarden-client fido list --fido-transport nfc -o json",
+		"config": "bitwarden-client config show\n" +
+			"bitwarden-client config show -o json",
+		"config show": "bitwarden-client config show\n" +
+			"bitwarden-client config show --config ~/.config/bitwarden/config.yaml -o yaml",
+		"version": "bitwarden-client version\n" +
+			"bitwarden-client version -o json",
 	}
 	cobrax.AttachExamples(root, examples)
 }

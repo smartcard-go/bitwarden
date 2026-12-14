@@ -30,6 +30,7 @@ import (
 	"github.com/smartcard-go/hid/hidtest"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/smartcard-go/clikit/clierr"
 	"github.com/smartcard-go/clikit/logging"
 	"go.yaml.in/yaml/v3"
 
@@ -543,11 +544,12 @@ func (f *fakeClipboard) Read(_ context.Context) (string, error) {
 }
 
 type devSetup struct {
-	run  func(args ...string) (string, string, error)
-	in   *bytes.Buffer
-	clip *fakeClipboard
-	pub  string
-	priv string
+	run         func(args ...string) (string, string, error)
+	in          *bytes.Buffer
+	clip        *fakeClipboard
+	pub         string
+	priv        string
+	promptCalls *int
 }
 
 func newFullDevCLISetup(t *testing.T) devSetup {
@@ -754,6 +756,7 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 
 	clip := &fakeClipboard{}
 	var stdinBuf bytes.Buffer
+	promptCalls := 0
 	runCLI := func(args ...string) (string, string, error) {
 		var out, errOut bytes.Buffer
 		app := cli.NewApp()
@@ -764,6 +767,7 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 		app.Clipboard = clip
 		app.DialTransport = func(config.ClientConfig) connect.Transport { return tr }
 		app.Prompter.AskSecret = func(prompt string) ([]byte, error) {
+			promptCalls++
 			if strings.Contains(prompt, "PIN") {
 				return bytes.Clone(pin), nil
 			}
@@ -779,11 +783,12 @@ func newFullDevCLISetup(t *testing.T) devSetup {
 	}
 
 	return devSetup{
-		run:  runCLI,
-		in:   &stdinBuf,
-		clip: clip,
-		pub:  pubAuth,
-		priv: privPEM,
+		run:         runCLI,
+		in:          &stdinBuf,
+		clip:        clip,
+		pub:         pubAuth,
+		priv:        privPEM,
+		promptCalls: &promptCalls,
 	}
 }
 
@@ -1027,5 +1032,68 @@ func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 	}
 	if strings.Contains(errOutPipe, "exposes secrets") {
 		t.Fatalf("unexpected argv secret warning for --password -, got %q", errOutPipe)
+	}
+}
+
+func TestCLIAutoUnlockLoggedOutAndUnlockStates(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("BITWARDEN_CONFIG", "")
+
+	setup := newFullDevCLISetup(t)
+
+	// Unlock when already unlocked returns status without prompting.
+	before := *setup.promptCalls
+	out, _, err := setup.run("unlock")
+	if err != nil || !strings.Contains(out, "unlocked") {
+		t.Fatalf("unlock while unlocked = (%q, %v)", out, err)
+	}
+	if *setup.promptCalls != before {
+		t.Fatalf("unlock while unlocked prompted %d times, want 0", *setup.promptCalls-before)
+	}
+
+	// Lock, then verify `sync --auto-unlock` unlocks quietly and prints sync summary.
+	if _, _, lerr := setup.run("lock"); lerr != nil {
+		t.Fatalf("lock: %v", lerr)
+	}
+	out, errOut, err := setup.run("sync", "--auto-unlock")
+	if err != nil || !strings.Contains(out, "Items") || !strings.Contains(errOut, "unlocking") {
+		t.Fatalf("sync --auto-unlock (locked) = (out=%q, errOut=%q, %v)", out, errOut, err)
+	}
+
+	// Logout: `unlock` must fail before prompting; `sync` without --auto-unlock mentions the flag.
+	if _, _, loErr := setup.run("logout"); loErr != nil {
+		t.Fatalf("logout: %v", loErr)
+	}
+	before = *setup.promptCalls
+	if _, _, uerr := setup.run("unlock"); uerr == nil || !strings.Contains(clierr.Reason(uerr), "not logged in") {
+		t.Fatalf("expected not logged in from unlock while logged out, got %v", uerr)
+	}
+	if *setup.promptCalls != before {
+		t.Fatalf("unlock while logged out prompted %d times, want 0", *setup.promptCalls-before)
+	}
+	if _, _, serr := setup.run("sync"); serr == nil || !strings.Contains(clierr.Reason(serr), "--auto-unlock") {
+		t.Fatalf("expected --auto-unlock hint on logged-out sync, got %v", serr)
+	}
+
+	// Logged out + configured email: `sync --auto-unlock -o json` logs in silently to stderr and emits valid JSON.
+	t.Setenv("BITWARDEN_EMAIL", "alice@example.com")
+	out, errOut, err = setup.run("sync", "--auto-unlock", "-o", "json")
+	if err != nil || !strings.Contains(errOut, "logging in") {
+		t.Fatalf("sync --auto-unlock (logged out) = (out=%q, errOut=%q, %v)", out, errOut, err)
+	}
+	var syncRes struct {
+		ItemCount int32 `json:"item_count"`
+	}
+	if jerr := json.Unmarshal([]byte(out), &syncRes); jerr != nil || syncRes.ItemCount < 3 {
+		t.Fatalf("unexpected sync JSON %q (%v, count=%d)", out, jerr, syncRes.ItemCount)
+	}
+
+	// Logged out + `--auto-unlock` on item read logs in and prints only the secret.
+	if _, _, loErr := setup.run("logout"); loErr != nil {
+		t.Fatalf("logout #2: %v", loErr)
+	}
+	out, errOut, err = setup.run("item", "get", "GitHub", "-f", "password", "--auto-unlock")
+	if err != nil || out != "s3cr3t-gh" || !strings.Contains(errOut, "logging in") {
+		t.Fatalf("item get --auto-unlock (logged out) = (out=%q, errOut=%q, %v)", out, errOut, err)
 	}
 }

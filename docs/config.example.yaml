@@ -18,6 +18,7 @@ server:
   #   - /usr/local/bin/bitwarden-client
 
 client:
+  auth-method: password # password or fido
   # email: user@example.com
   transport: auto # auto, hid, or nfc
   timeout: 30s

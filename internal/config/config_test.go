@@ -109,3 +109,77 @@ client:
 		t.Fatal("expected LoadClient to reject secret key in config file")
 	}
 }
+
+func TestClientAuthMethodPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "empty-xdg"))
+
+	// 1) Default with nil cmd -> password.
+	defCfg, err := config.LoadClient(nil, "")
+	if err != nil {
+		t.Fatalf("LoadClient default: %v", err)
+	}
+	if defCfg.AuthMethod != "password" {
+		t.Fatalf("default AuthMethod = %q, want password", defCfg.AuthMethod)
+	}
+
+	// 2) Config file client.auth-method -> fido.
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileCfg, err := config.LoadClient(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient file: %v", err)
+	}
+	if fileCfg.AuthMethod != "fido" {
+		t.Fatalf("file AuthMethod = %q, want fido", fileCfg.AuthMethod)
+	}
+
+	// Config file alias client.method also supported.
+	aliasPath := filepath.Join(dir, "alias.yaml")
+	if err := os.WriteFile(aliasPath, []byte("client:\n  method: fido\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aliasCfg, err := config.LoadClient(nil, aliasPath)
+	if err != nil {
+		t.Fatalf("LoadClient alias file: %v", err)
+	}
+	if aliasCfg.AuthMethod != "fido" {
+		t.Fatalf("alias file AuthMethod = %q, want fido", aliasCfg.AuthMethod)
+	}
+
+	// 3) Env var overrides config file.
+	t.Setenv("BITWARDEN_METHOD", "password")
+	envCfg, err := config.LoadClient(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient env BITWARDEN_METHOD: %v", err)
+	}
+	if envCfg.AuthMethod != "password" {
+		t.Fatalf("BITWARDEN_METHOD AuthMethod = %q, want password", envCfg.AuthMethod)
+	}
+
+	t.Setenv("BITWARDEN_AUTH_METHOD", "fido")
+	envAuthCfg, err := config.LoadClient(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient env BITWARDEN_AUTH_METHOD: %v", err)
+	}
+	if envAuthCfg.AuthMethod != "fido" {
+		t.Fatalf("BITWARDEN_AUTH_METHOD AuthMethod = %q, want fido", envAuthCfg.AuthMethod)
+	}
+
+	// 4) Explicit --method flag overrides env and config file.
+	cmd := &cobra.Command{Use: "login"}
+	var method string
+	cmd.Flags().StringVarP(&method, "method", "m", "password", "")
+	if err := cmd.Flags().Set("method", "password"); err != nil {
+		t.Fatal(err)
+	}
+	flagCfg, err := config.LoadClient(cmd, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient flag: %v", err)
+	}
+	if flagCfg.AuthMethod != "password" {
+		t.Fatalf("flag AuthMethod = %q, want password", flagCfg.AuthMethod)
+	}
+}

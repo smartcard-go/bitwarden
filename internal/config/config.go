@@ -92,6 +92,7 @@ type ServerConfig struct {
 // ClientConfig holds resolved configuration for bitwarden-client.
 type ClientConfig struct {
 	CommonConfig
+	AuthMethod    string
 	Email         string
 	ServerURL     string
 	Region        string
@@ -157,11 +158,12 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 		configFile = os.Getenv("BITWARDEN_CONFIG")
 	}
 	defaults := map[string]any{
-		"socket":     ipc.DefaultSocketPath("bitwarden-server", "bw.sock"),
-		"log-level":  "warn",
-		"log-format": "text",
-		"transport":  "auto",
-		"timeout":    "30s",
+		"auth-method": "password",
+		"socket":      ipc.DefaultSocketPath("bitwarden-server", "bw.sock"),
+		"log-level":   "warn",
+		"log-format":  "text",
+		"transport":   "auto",
+		"timeout":     "30s",
 	}
 	v, used, err := clikitcfg.Load(cmd, clikitcfg.Options{
 		AppName:       AppName,
@@ -181,6 +183,7 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 			LogLevel:   resolveString(v, cmd, "log-level", "client.log-level", "log-level"),
 			LogFormat:  resolveString(v, cmd, "log-format", "client.log-format", "log-format"),
 		},
+		AuthMethod:    resolveStringWithEnvAliases(v, cmd, "method", []string{"auth-method", "method"}, "client.auth-method", "client.method", "auth-method", "method"),
 		Email:         resolveString(v, cmd, "email", "client.email", "email"),
 		ServerURL:     resolveString(v, cmd, "server-url", "client.server-url", "server.server-url", "server-url"),
 		Region:        resolveString(v, cmd, "region", "client.region", "server.region", "region"),
@@ -193,15 +196,26 @@ func LoadClient(cmd *cobra.Command, configFile string) (ClientConfig, error) {
 }
 
 func resolveString(v *viper.Viper, cmd *cobra.Command, flagKey string, yamlKeys ...string) string {
+	return resolveStringWithEnvAliases(v, cmd, flagKey, []string{flagKey}, yamlKeys...)
+}
+
+func resolveStringWithEnvAliases(v *viper.Viper, cmd *cobra.Command, flagKey string, envKeys []string, yamlKeys ...string) string {
 	if cmd != nil && cmd.Flags().Changed(flagKey) {
 		return v.GetString(flagKey)
 	}
-	if val, ok := lookupEnv(flagKey); ok {
-		return val
+	for _, ek := range envKeys {
+		if val, ok := lookupEnv(ek); ok {
+			return val
+		}
 	}
 	for _, k := range yamlKeys {
 		if v.InConfig(k) {
 			return v.GetString(k)
+		}
+	}
+	for _, k := range envKeys {
+		if val := v.GetString(k); val != "" {
+			return val
 		}
 	}
 	return v.GetString(flagKey)

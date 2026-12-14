@@ -137,6 +137,9 @@ func (a *App) loginCmd() *cobra.Command {
 		Short: "authenticate with Bitwarden using master password or FIDO2 PRF passkey",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !cmd.Flags().Changed("method") && a.Config.AuthMethod != "" {
+				method = a.Config.AuthMethod
+			}
 			if !cmd.Flags().Changed("email") && email == "" {
 				email = a.Config.Email
 			}
@@ -149,7 +152,7 @@ func (a *App) loginCmd() *cobra.Command {
 			if !cmd.Flags().Changed("device") && device == "" {
 				device = a.Config.FidoDevice
 			}
-			if !cmd.Flags().Changed("transport") && transport == "" {
+			if !cmd.Flags().Changed("transport") && a.Config.FidoTransport != "" {
 				transport = a.Config.FidoTransport
 			}
 
@@ -165,7 +168,7 @@ func (a *App) loginCmd() *cobra.Command {
 	}
 
 	f := cmd.Flags()
-	f.StringVarP(&method, "method", "m", "password", "authentication method: password or fido")
+	f.StringVarP(&method, "method", "m", "password", "authentication method: password or fido (configurable via client.auth-method)")
 	f.StringVarP(&email, "email", "e", "", "Bitwarden account email")
 	f.StringVar(&serverURL, "server-url", "", "custom Bitwarden or Vaultwarden base URL")
 	f.StringVar(&region, "region", "", "Bitwarden cloud region: us or eu")
@@ -398,7 +401,7 @@ func (a *App) unlockCmd() *cobra.Command {
 			if !cmd.Flags().Changed("device") && device == "" {
 				device = a.Config.FidoDevice
 			}
-			if !cmd.Flags().Changed("transport") && transport == "" {
+			if !cmd.Flags().Changed("transport") && a.Config.FidoTransport != "" {
 				transport = a.Config.FidoTransport
 			}
 
@@ -589,7 +592,7 @@ func (a *App) fidoCmd() *cobra.Command {
 		Short: "list FIDO2 authenticators visible to bitwarden-server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !cmd.Flags().Changed("transport") && transport == "" {
+			if !cmd.Flags().Changed("transport") && a.Config.FidoTransport != "" {
 				transport = a.Config.FidoTransport
 			}
 			auth, _ := a.clients()

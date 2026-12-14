@@ -31,6 +31,7 @@ func (a *App) configCmd() *cobra.Command {
 					"log_format":     a.Config.LogFormat,
 					"region":         a.Config.Region,
 					"server_url":     a.Config.ServerURL,
+					"auth_method":    a.Config.AuthMethod,
 					"email":          a.Config.Email,
 					"fido_transport": a.Config.FidoTransport,
 					"fido_device":    a.Config.FidoDevice,
@@ -50,6 +51,7 @@ func (a *App) configCmd() *cobra.Command {
 			if a.Config.ServerURL != "" {
 				s.Row("Server URL", a.Config.ServerURL)
 			}
+			s.Row("Auth method", a.Config.AuthMethod)
 			if a.Config.Email != "" {
 				s.Row("Email", a.Config.Email)
 			}

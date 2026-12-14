@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -260,6 +262,38 @@ func TestCLICommandsEndToEnd(t *testing.T) {
 		t.Fatalf("unlock = (%q, %v)", out, err)
 	}
 	if _, _, err := runCLI("logout"); err != nil {
+		t.Fatalf("logout: %v", err)
+	}
+}
+
+func TestCLILoginUsesConfiguredAuthMethodAndTransport(t *testing.T) {
+	runCLI, _ := newTestCLISetup(t)
+
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("client:\n  auth-method: fido\n  transport: hid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := runCLI("--config", cfgPath, "config", "show", "--json")
+	if err != nil {
+		t.Fatalf("config show: %v", err)
+	}
+	if !strings.Contains(out, `"auth_method": "fido"`) || !strings.Contains(out, `"fido_transport": "hid"`) {
+		t.Fatalf("config show output unexpected:\n%s", out)
+	}
+
+	// Bare `login` with no --method or --transport must use FIDO PRF from config.yaml.
+	out, _, err = runCLI("--config", cfgPath, "login")
+	if err != nil || !strings.Contains(out, "unlocked") {
+		t.Fatalf("bare login with configured auth-method=fido = (%q, %v)", out, err)
+	}
+
+	out, _, err = runCLI("--config", cfgPath, "status", "--json")
+	if err != nil || !strings.Contains(out, `"auth_method": "fido-prf"`) {
+		t.Fatalf("status --json = (%q, %v), want auth_method fido-prf", out, err)
+	}
+
+	if _, _, err := runCLI("--config", cfgPath, "logout"); err != nil {
 		t.Fatalf("logout: %v", err)
 	}
 }

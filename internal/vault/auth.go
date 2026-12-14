@@ -370,6 +370,10 @@ func (v *Vault) UnlockPassword(password []byte) error {
 	if v.encProtectedKey == "" || v.email == "" {
 		return ErrNoPasswordUnlock
 	}
+	now := v.now()
+	if !v.unlockRetryAfter.IsZero() && now.Before(v.unlockRetryAfter) {
+		return fmt.Errorf("%w (retry in %s)", ErrUnlockRateLimited, v.unlockRetryAfter.Sub(now).Round(time.Millisecond))
+	}
 
 	mk, err := bwcrypto.DeriveMasterKey(password, v.email, v.kdf)
 	if err != nil {
@@ -385,6 +389,18 @@ func (v *Vault) UnlockPassword(password []byte) error {
 
 	userKey, err := bwcrypto.DecryptSym(v.encProtectedKey, stretched)
 	if err != nil {
+		v.failedUnlockAttempts++
+		if v.maxUnlockAttempts > 0 && v.failedUnlockAttempts >= v.maxUnlockAttempts {
+			if v.logger != nil {
+				v.logger.Warn("maximum failed unlock attempts reached; purging session", "attempts", v.failedUnlockAttempts)
+			}
+			v.purgeAllLocked()
+			memsec.PurgeSecretHeap()
+			return ErrMaxUnlockAttempts
+		}
+		shift := min(v.failedUnlockAttempts-1, 5)
+		backoff := min(time.Second<<shift, 30*time.Second)
+		v.unlockRetryAfter = v.now().Add(backoff)
 		return fmt.Errorf("vault: invalid master password: %w", err)
 	}
 	defer memsec.WipeBytes(userKey)
@@ -522,6 +538,8 @@ func (v *Vault) finishUnlockLocked(userKey []byte) error {
 		v.orgKeys = make(map[string]*memsec.Secret)
 	}
 	v.state = bitwardenv1.AuthState_AUTH_STATE_UNLOCKED
+	v.failedUnlockAttempts = 0
+	v.unlockRetryAfter = time.Time{}
 	v.resetIdleTimerLocked()
 	v.startMaxLockTimerLocked()
 	memsec.PurgeSecretHeap()

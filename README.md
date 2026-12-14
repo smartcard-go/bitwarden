@@ -9,20 +9,22 @@ Pure-Go (CGO-free) Bitwarden server daemon and CLI client written in idiomatic *
 
 ## Security Model
 
-1. **Kernel-verified IPC (`smartcard-go/daemonkit/ipc`, `smartcard-go/daemonkit/connectipc`)**:
-   - Socket parent directory is enforced `0700` owned by the current UID; the socket itself is `0600`.
-   - `http.Server.ConnContext` inspects `*net.UnixConn` via `SO_PEERCRED` (Linux) / `LOCAL_PEERCRED` + `LOCAL_PEERPID` (macOS).
-   - Connect-RPC v2 `ServerInterceptor` verifies caller UID (and optional `--allow-exe` executable allowlist) on every unary and streaming RPC, emitting structured `slog` audit logs, alongside direct `buf.build/go/protovalidate` request validation.
-2. **Memory, Transport & Process Hardening (`smartcard-go/daemonkit/memsec`)**:
-   - `bitwarden-server` disables core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS), and enforces TLS 1.3 with post-quantum key exchange enabled (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `MLKEM1024`) on outbound Bitwarden HTTPS requests.
+1. **Kernel-verified Mutual IPC (`smartcard-go/daemonkit/ipc`, `smartcard-go/daemonkit/connectipc`)**:
+   - Socket parent directory is enforced `0700` owned by the current UID; the socket itself is `0600` (non-symlink).
+   - Both ends verify kernel peer credentials (`SO_PEERCRED` / `LOCAL_PEERCRED` + `LOCAL_PEERPID`): `bitwarden-server` verifies client UID/exe via `ServerInterceptor`, and `bitwarden-client` verifies directory/socket ownership, permissions, and server UID before transmitting RPC frames.
+   - Connect-RPC v2 enforces `Connect-Protocol-Version` header validation, 4 MiB request size bounds, structured `slog` audit logs, and `buf.build/go/protovalidate` request validation.
+2. **Memory, Transport, Cryptographic & Process Hardening (`smartcard-go/daemonkit/memsec`, `internal/sandbox`)**:
+   - Both `bitwarden-server` and `bitwarden-client` disable core dumps and ptrace (`PR_SET_DUMPABLE=0` on Linux, `RLIMIT_CORE=0` on Linux/macOS), and clipboard auto-clearing sends an ephemeral keyed `HMAC-SHA256` over stdin pipe instead of exposing unsalted hashes on `argv`.
+   - On Linux, `bitwarden-server` applies Landlock self-sandboxing via `go-landlock` restricting filesystem and UNIX socket access strictly to socket dirs, HID/PC-SC hardware paths, TLS/DNS config, `/proc`, and D-Bus sockets.
+   - Outbound Bitwarden HTTPS requests enforce TLS 1.3 with post-quantum key exchange enabled (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `MLKEM1024`); `bwcrypto` rejects unauthenticated legacy EncType 0 ciphertexts.
    - Long-lived keys and tokens are sealed in `memguard.Enclave`s; ephemeral buffers are cleared immediately with `clear()`.
    - Supports Go 1.27 `GOEXPERIMENT=runtimesecret` (`runtime/secret.Do`) via the `goexperiment.runtimesecret` build tag.
    - Zero secrets are persisted to disk (`$XDG_STATE_HOME/bitwarden/device_id` stores only a non-secret device UUID).
 3. **Secret-Free Configuration & Logging (`internal/config`, `smartcard-go/clikit/logging`)**:
    - `clikit/config` rejects passwords, PINs, tokens, and keys if placed in `config.yaml`.
    - `slog` wraps all handlers in a secret-redacting handler plus `Redacted` / `RedactedBytes` `LogValuer` types.
-4. **Automatic Locking & Background Sync (`internal/vault`, `smartcard-go/daemonkit/syslock`)**:
-   - Idle timeout (`--lock-timeout`, default `15m`) plus optional hard cap (`--max-unlock-duration`).
+4. **Automatic Locking, Brute-Force Lockout & Background Sync (`internal/vault`, `smartcard-go/daemonkit/syslock`)**:
+   - Idle timeout (`--lock-timeout`, default `15m`) plus optional hard cap (`--max-unlock-duration`) and failed password unlock exponential backoff + session purge after `--max-unlock-attempts` (default `5`).
    - Background revision polling (`--sync-interval`, default `5m`) pulls remote changes via `/accounts/revision-date` while unlocked without resetting the idle lock timer (`sync --force` bypasses the revision cache).
    - Locks immediately on OS screen lock (`--lock-on-screen-lock`, default `true`: Linux `login1`/`ScreenSaver` D-Bus; macOS `CGSSessionScreenIsLocked`) and system suspend/wake (`--lock-on-sleep`, default `true`: Linux `PrepareForSleep` + wall-vs-monotonic clock-jump detector).
    - `SIGUSR1` immediately locks the daemon for custom screen-lock/idle hooks (`kill -USR1`).

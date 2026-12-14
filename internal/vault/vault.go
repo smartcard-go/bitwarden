@@ -38,6 +38,10 @@ var (
 	ErrNoPRFUnlock = errors.New("vault: FIDO2 PRF unlock data is not available for this session")
 	// ErrNoPasswordUnlock indicates this session does not have cached password unlock data.
 	ErrNoPasswordUnlock = errors.New("vault: master password unlock data is not available for this session")
+	// ErrUnlockRateLimited indicates failed unlock attempts triggered backoff cooldown.
+	ErrUnlockRateLimited = errors.New("vault: too many failed unlock attempts; wait before retrying")
+	// ErrMaxUnlockAttempts indicates repeated failed unlocks purged the cached session.
+	ErrMaxUnlockAttempts = errors.New("vault: maximum failed unlock attempts reached; session purged")
 )
 
 // Options configures a Vault instance.
@@ -47,6 +51,7 @@ type Options struct {
 	AllowInsecureHTTP    bool
 	LockTimeout          time.Duration
 	MaxUnlockDuration    time.Duration
+	MaxUnlockAttempts    int
 	SyncInterval         time.Duration
 	DeviceID             string
 	DeviceName           string
@@ -126,14 +131,17 @@ type Vault struct {
 	lastRevisionDate string
 	syncInterval     time.Duration
 
-	lockTimeout       time.Duration
-	lockTimer         *time.Timer
-	lockTimerGen      uint64
-	lockDeadline      time.Time
-	maxUnlockDuration time.Duration
-	maxLockTimer      *time.Timer
-	maxLockTimerGen   uint64
-	maxLockDeadline   time.Time
+	lockTimeout          time.Duration
+	lockTimer            *time.Timer
+	lockTimerGen         uint64
+	lockDeadline         time.Time
+	maxUnlockDuration    time.Duration
+	maxLockTimer         *time.Timer
+	maxLockTimerGen      uint64
+	maxLockDeadline      time.Time
+	maxUnlockAttempts    int
+	failedUnlockAttempts int
+	unlockRetryAfter     time.Time
 
 	defaultServerURL     string
 	defaultRegion        string
@@ -171,6 +179,7 @@ func New(opts Options) *Vault {
 		encOrgKeys:           make(map[string]string),
 		lockTimeout:          opts.LockTimeout,
 		maxUnlockDuration:    opts.MaxUnlockDuration,
+		maxUnlockAttempts:    opts.MaxUnlockAttempts,
 		syncInterval:         opts.SyncInterval,
 		defaultServerURL:     opts.DefaultServerURL,
 		defaultRegion:        region,

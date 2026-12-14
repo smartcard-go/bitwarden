@@ -164,9 +164,7 @@ func DecryptSym(encStr string, key *SymKey) ([]byte, error) {
 
 	switch p.Type {
 	case EncTypeAesCbc256B64:
-		if len(key.Enc) != 32 {
-			return nil, fmt.Errorf("bwcrypto: enc key len %d, want 32", len(key.Enc))
-		}
+		return nil, fmt.Errorf("%w: unauthenticated EncType 0 is rejected", ErrInvalidEncString)
 	case EncTypeAesCbc256HmacSha256B64:
 		if len(key.Enc) != 32 || len(key.Mac) != 32 {
 			return nil, errors.New("bwcrypto: type 2 EncString requires 32-byte Enc and 32-byte Mac keys")

@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/smartcard-go/bitwarden/internal/config"
+	"github.com/smartcard-go/bitwarden/internal/sandbox"
 	"github.com/smartcard-go/bitwarden/internal/server"
 	"github.com/smartcard-go/bitwarden/internal/sshagent"
 	"github.com/smartcard-go/bitwarden/internal/state"
@@ -51,6 +52,7 @@ type flags struct {
 	region            string
 	lockTimeout       time.Duration
 	maxUnlockDuration time.Duration
+	maxUnlockAttempts int
 	syncInterval      time.Duration
 	lockOnScreenLock  bool
 	lockOnSleep       bool
@@ -81,6 +83,7 @@ func newRootCmd() *cobra.Command {
 	pf.StringVar(&f.region, "region", "us", "Bitwarden cloud region: us or eu")
 	pf.DurationVar(&f.lockTimeout, "lock-timeout", 15*time.Minute, "idle auto-lock timeout (0 disables)")
 	pf.DurationVar(&f.maxUnlockDuration, "max-unlock-duration", 0, "hard maximum unlock duration regardless of activity (0 disables)")
+	pf.IntVar(&f.maxUnlockAttempts, "max-unlock-attempts", 5, "maximum consecutive failed password unlocks before purging session (0 disables)")
 	pf.DurationVar(&f.syncInterval, "sync-interval", 5*time.Minute, "background vault revision sync interval while unlocked (0 disables)")
 	pf.BoolVar(&f.lockOnScreenLock, "lock-on-screen-lock", true, "auto-lock vault when OS screen locks")
 	pf.BoolVar(&f.lockOnSleep, "lock-on-sleep", true, "auto-lock vault when system sleeps or suspends")
@@ -88,7 +91,7 @@ func newRootCmd() *cobra.Command {
 	pf.StringSliceVar(&f.allowExes, "allow-exe", nil, "optional peer executable path allowlist for the vault RPC socket")
 	pf.StringSliceVar(&f.sshAgentAllowExes, "ssh-agent-allow-exe", nil, "optional peer executable path allowlist for the SSH agent socket (defaults to same-UID)")
 	pf.StringVar(&f.stateDir, "state-dir", state.DefaultStateDir(), "directory for non-secret local state (device_id)")
-	pf.StringVar(&f.fidoTransport, "fido-transport", "auto", "default FIDO transport: auto, hid, nfc")
+	pf.StringVar(&f.fidoTransport, "fido-transport", "auto", "default FIDO transport: auto, hid, or nfc")
 	pf.StringVar(&f.fidoDevice, "fido-device", "", "default FIDO device selector")
 	pf.StringVar(&f.sshAgentSocket, "ssh-agent-socket", "", "Unix domain socket path for read-only OpenSSH ssh-agent (empty disables)")
 
@@ -133,6 +136,7 @@ func newRootCmd() *cobra.Command {
 			}
 			s.Row("Lock timeout", cfg.LockTimeout.String())
 			s.Row("Max unlock duration", cfg.MaxUnlockDuration.String())
+			s.Row("Max unlock attempts", fmt.Sprintf("%d", cfg.MaxUnlockAttempts))
 			s.Row("Sync interval", cfg.SyncInterval.String())
 			s.Row("Lock on screen lock", fmt.Sprintf("%v", cfg.LockOnScreenLock))
 			s.Row("Lock on sleep", fmt.Sprintf("%v", cfg.LockOnSleep))
@@ -207,6 +211,7 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		DefaultFidoDevice:    cfg.FidoDevice,
 		LockTimeout:          cfg.LockTimeout,
 		MaxUnlockDuration:    cfg.MaxUnlockDuration,
+		MaxUnlockAttempts:    cfg.MaxUnlockAttempts,
 		SyncInterval:         cfg.SyncInterval,
 		DeviceID:             deviceID,
 		DeviceName:           cfg.DeviceName,
@@ -230,13 +235,23 @@ func runServe(cmd *cobra.Command, f *flags) error {
 		<-syslockDone
 	}()
 
+	landlockApplied, lerr := sandbox.Apply(sandbox.Options{
+		SocketPath:     cfg.Socket,
+		SSHAgentSocket: cfg.SSHAgentSocket,
+	})
+	if lerr != nil {
+		logger.Warn("landlock sandbox unavailable", "error", lerr)
+	}
+
 	logger.Info("starting bitwarden-server",
 		"version", version,
 		"pid", os.Getpid(),
 		"uid", os.Getuid(),
 		"hardened_runtime", memsec.SecretModeSupported(),
+		"landlock_applied", landlockApplied,
 		"lock_timeout", cfg.LockTimeout,
 		"max_unlock_duration", cfg.MaxUnlockDuration,
+		"max_unlock_attempts", cfg.MaxUnlockAttempts,
 		"sync_interval", cfg.SyncInterval,
 		"lock_on_screen_lock", cfg.LockOnScreenLock,
 		"lock_on_sleep", cfg.LockOnSleep,

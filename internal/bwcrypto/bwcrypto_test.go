@@ -91,6 +91,13 @@ func TestEncStringRoundTripAndTamperDetection(t *testing.T) {
 	if _, err := bwcrypto.DecryptSym(tampered, sym); err == nil {
 		t.Fatal("expected MAC verification failure on tampered ciphertext")
 	}
+
+	// Unauthenticated legacy EncType 0 must be rejected even if structurally valid.
+	iv := parts[0]
+	ct := parts[1]
+	if _, err := bwcrypto.DecryptSym("0."+iv+"|"+ct, sym); err == nil {
+		t.Fatal("expected EncType 0 rejection in DecryptSym")
+	}
 }
 
 func TestPRFUnwrapRoundTrip(t *testing.T) {

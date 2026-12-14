@@ -996,4 +996,34 @@ func TestCLIDeveloperWorkflowsAndCRUD(t *testing.T) {
 	if strings.Contains(out, "bitwarden-client item [flags]") {
 		t.Fatalf("unexpected [flags] usage line in item help:\n%s", out)
 	}
+
+	// 11. Security checks: reject world/group-readable SSH private keys and warn on literal secret flags.
+	unsafePriv := filepath.Join(t.TempDir(), "id_unsafe")
+	if err := os.WriteFile(unsafePriv, []byte(setup.priv), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unsafePriv, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := setup.run("item", "create", "Unsafe SSH", "--type", "ssh", "--private-key-file", unsafePriv); err == nil || !strings.Contains(err.Error(), "unsafe permissions") {
+		t.Fatalf("expected unsafe permissions error for 0644 private key, got %v", err)
+	}
+
+	// Literal --password emits argv warning on stderr, while --password - does not.
+	_, errOutLit, err := setup.run("item", "create", "LitPwItem", "--username", "u", "--password", "literal-secret", "-o", "json")
+	if err != nil {
+		t.Fatalf("item create literal password: %v", err)
+	}
+	if !strings.Contains(errOutLit, "exposes secrets") {
+		t.Fatalf("expected argv secret warning on stderr, got %q", errOutLit)
+	}
+	setup.in.Reset()
+	setup.in.WriteString("piped-secret\n")
+	_, errOutPipe, err := setup.run("item", "create", "PipedPwItem", "--username", "u", "--password", "-", "-o", "json")
+	if err != nil {
+		t.Fatalf("item create piped password: %v", err)
+	}
+	if strings.Contains(errOutPipe, "exposes secrets") {
+		t.Fatalf("unexpected argv secret warning for --password -, got %q", errOutPipe)
+	}
 }

@@ -3,10 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/smartcard-go/clikit/clierr"
+	"github.com/smartcard-go/daemonkit/memsec"
 	"github.com/spf13/cobra"
 )
 
@@ -106,6 +110,14 @@ func DetectOSClipboard() (Clipboard, error) {
 	)
 }
 
+const clipboardHMACKeySize = 32
+
+func computeClipboardHMAC(key, data []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(data)
+	return mac.Sum(nil)
+}
+
 func (a *App) copySecret(ctx context.Context, label, value string) error {
 	cb := a.Clipboard
 	isOS := cb == nil
@@ -122,16 +134,32 @@ func (a *App) copySecret(ctx context.Context, label, value string) error {
 
 	ttl := a.Config.CopyTTL
 	if isOS && ttl > 0 {
-		sum := sha256.Sum256([]byte(value))
-		digest := hex.EncodeToString(sum[:])
+		key := make([]byte, clipboardHMACKeySize)
+		_, _ = rand.Read(key)
+		defer memsec.WipeBytes(key)
+		valBytes := []byte(value)
+		mac := computeClipboardHMAC(key, valBytes)
+		memsec.WipeBytes(valBytes)
+		defer memsec.WipeBytes(mac)
+
+		payload := []byte(hex.EncodeToString(key) + ":" + hex.EncodeToString(mac) + "\n")
+		defer memsec.WipeBytes(payload)
+
 		if exe, err := os.Executable(); err == nil && exe != "" {
-			bg := exec.Command(exe, "__clear-clipboard", "--digest", digest, "--delay", ttl.String())
-			bg.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-			bg.Stdin = nil
-			bg.Stdout = nil
-			bg.Stderr = nil
-			if startErr := bg.Start(); startErr == nil {
-				_ = bg.Process.Release()
+			if pr, pw, perr := os.Pipe(); perr == nil {
+				_, werr := pw.Write(payload)
+				_ = pw.Close()
+				if werr == nil {
+					bg := exec.Command(exe, "__clear-clipboard", "--delay", ttl.String())
+					bg.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+					bg.Stdin = pr
+					bg.Stdout = nil
+					bg.Stderr = nil
+					if startErr := bg.Start(); startErr == nil {
+						_ = bg.Process.Release()
+					}
+				}
+				_ = pr.Close()
 			}
 		}
 	}
@@ -145,19 +173,36 @@ func (a *App) copySecret(ctx context.Context, label, value string) error {
 }
 
 func (a *App) clearClipboardCmd() *cobra.Command {
-	var (
-		digest string
-		delay  time.Duration
-	)
+	var delay time.Duration
 	cmd := &cobra.Command{
 		Use:               "__clear-clipboard",
 		Hidden:            true,
 		Args:              cobra.NoArgs,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if digest == "" {
+			if a.In == nil {
 				return nil
 			}
+			inBytes, err := io.ReadAll(io.LimitReader(a.In, 256))
+			defer memsec.WipeBytes(inBytes)
+			if err != nil {
+				return nil
+			}
+			keyHex, macHex, ok := strings.Cut(strings.TrimSpace(string(inBytes)), ":")
+			if !ok {
+				return nil
+			}
+			key, err := hex.DecodeString(keyHex)
+			defer memsec.WipeBytes(key)
+			if err != nil || len(key) != clipboardHMACKeySize {
+				return nil
+			}
+			wantMAC, err := hex.DecodeString(macHex)
+			defer memsec.WipeBytes(wantMAC)
+			if err != nil || len(wantMAC) != sha256.Size {
+				return nil
+			}
+
 			if delay > 0 {
 				t := time.NewTimer(delay)
 				select {
@@ -167,9 +212,9 @@ func (a *App) clearClipboardCmd() *cobra.Command {
 				case <-t.C:
 				}
 			}
+
 			cb := a.Clipboard
 			if cb == nil {
-				var err error
 				cb, err = DetectOSClipboard()
 				if err != nil {
 					return nil
@@ -179,14 +224,16 @@ func (a *App) clearClipboardCmd() *cobra.Command {
 			if err != nil {
 				return nil
 			}
-			sum := sha256.Sum256([]byte(cur))
-			if hex.EncodeToString(sum[:]) == digest {
+			curBytes := []byte(cur)
+			defer memsec.WipeBytes(curBytes)
+			gotMAC := computeClipboardHMAC(key, curBytes)
+			defer memsec.WipeBytes(gotMAC)
+			if hmac.Equal(gotMAC, wantMAC) {
 				_ = cb.Copy(cmd.Context(), "")
 			}
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&digest, "digest", "", "SHA-256 hex digest of secret to clear")
 	cmd.Flags().DurationVar(&delay, "delay", 30*time.Second, "delay before clearing clipboard")
 	return cmd
 }

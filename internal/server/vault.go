@@ -118,8 +118,10 @@ func mapVaultError(err error) error {
 		return cerr
 	}
 	switch {
-	case errors.Is(err, vault.ErrLoggedOut):
+	case errors.Is(err, vault.ErrLoggedOut), errors.Is(err, vault.ErrMaxUnlockAttempts):
 		return connect.NewError(connect.CodeUnauthenticated, err.Error())
+	case errors.Is(err, vault.ErrUnlockRateLimited):
+		return connect.NewError(connect.CodeResourceExhausted, err.Error())
 	case errors.Is(err, vault.ErrLocked), errors.Is(err, vault.ErrNoPRFUnlock), errors.Is(err, vault.ErrNoPasswordUnlock):
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	case errors.Is(err, vault.ErrItemNotFound), errors.Is(err, vault.ErrFieldNotFound), errors.Is(err, vault.ErrNoTOTP):

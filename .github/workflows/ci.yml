@@ -13,8 +13,8 @@ jobs:
     name: Test & Vet
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
       - name: Check formatting
@@ -27,6 +27,8 @@ jobs:
           fi
       - name: Run go vet
         run: go vet ./...
+      - name: Run vulnerability check
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Run tests with race detector
         run: go test -race -count=1 ./...
       - name: Run tests with GOEXPERIMENT=runtimesecret
@@ -54,8 +56,8 @@ jobs:
             goarch: arm64
             goexperiment: ""
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
       - name: Build server & client
@@ -70,11 +72,11 @@ jobs:
     name: Buf Lint & Codegen Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - uses: bufbuild/buf-setup-action@v1
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1
       - name: Install protoc plugins
         run: |
           go install google.golang.org/protobuf/cmd/protoc-gen-go

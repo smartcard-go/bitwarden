@@ -444,3 +444,52 @@ server:
 		t.Fatalf("flag SSHAgentAllowExes = %v", flagSrv.SSHAgentAllowExes)
 	}
 }
+
+func TestServerMaxUnlockAttemptsPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "empty-xdg"))
+
+	defSrv, err := config.LoadServer(nil, "")
+	if err != nil {
+		t.Fatalf("LoadServer defaults: %v", err)
+	}
+	if defSrv.MaxUnlockAttempts != 5 {
+		t.Fatalf("default MaxUnlockAttempts = %d, want 5", defSrv.MaxUnlockAttempts)
+	}
+
+	cfgPath := filepath.Join(dir, "server.yaml")
+	if err := os.WriteFile(cfgPath, []byte("server:\n  max-unlock-attempts: 7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileSrv, err := config.LoadServer(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer file: %v", err)
+	}
+	if fileSrv.MaxUnlockAttempts != 7 {
+		t.Fatalf("file MaxUnlockAttempts = %d, want 7", fileSrv.MaxUnlockAttempts)
+	}
+
+	t.Setenv("BITWARDEN_MAX_UNLOCK_ATTEMPTS", "3")
+	envSrv, err := config.LoadServer(nil, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer env: %v", err)
+	}
+	if envSrv.MaxUnlockAttempts != 3 {
+		t.Fatalf("env MaxUnlockAttempts = %d, want 3", envSrv.MaxUnlockAttempts)
+	}
+
+	// Verify explicit 0 flag disables max attempts cleanly.
+	srvCmd := &cobra.Command{Use: "serve"}
+	var attempts int
+	srvCmd.Flags().IntVar(&attempts, "max-unlock-attempts", 5, "")
+	if err := srvCmd.Flags().Set("max-unlock-attempts", "0"); err != nil {
+		t.Fatal(err)
+	}
+	flagSrv, err := config.LoadServer(srvCmd, cfgPath)
+	if err != nil {
+		t.Fatalf("LoadServer flag: %v", err)
+	}
+	if flagSrv.MaxUnlockAttempts != 0 {
+		t.Fatalf("flag MaxUnlockAttempts = %d, want 0", flagSrv.MaxUnlockAttempts)
+	}
+}

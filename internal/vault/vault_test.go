@@ -1074,3 +1074,108 @@ func TestVaultBackgroundSyncDoesNotResetIdleLock(t *testing.T) {
 	cancelBg()
 	<-done
 }
+
+func TestVaultUnlockBackoffAndMaxAttemptsPurge(t *testing.T) {
+	const email = "alice@example.com"
+	const password = "correct-unlock-password"
+	const kdfIters = 100
+
+	mk, err := bwcrypto.DeriveMasterKey([]byte(password), email, bwcrypto.KDFParams{Type: bwcrypto.KDFTypePBKDF2, Iterations: kdfIters})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedHash, err := bwcrypto.MasterPasswordHash(mk, []byte(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stretched, err := bwcrypto.StretchKey(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stretched.Clear()
+
+	userKeyRaw := make([]byte, 64)
+	_, _ = rand.Read(userKeyRaw)
+	protectedKey, err := bwcrypto.EncryptSym(userKeyRaw, stretched)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /identity/accounts/prelogin", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, bwapi.PreloginResponse{Kdf: bwcrypto.KDFTypePBKDF2, KdfIterations: kdfIters})
+	})
+	mux.HandleFunc("POST /identity/connect/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("password") != expectedHash {
+			http.Error(w, "bad pass", http.StatusBadRequest)
+			return
+		}
+		_ = json.MarshalWrite(w, bwapi.TokenResponse{
+			AccessToken: "at", RefreshToken: "rt", ExpiresIn: 3600, TokenType: "Bearer", Key: protectedKey,
+		})
+	})
+	mux.HandleFunc("GET /api/sync", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, bwapi.SyncResponse{Profile: &bwapi.ProfileResponse{ID: "u1", Email: email}})
+	})
+	hs := httptest.NewServer(mux)
+	defer hs.Close()
+
+	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	v := vault.New(vault.Options{
+		DefaultServerURL:  hs.URL,
+		AllowInsecureHTTP: true,
+		MaxUnlockAttempts: 3,
+		DeviceID:          "lockout-dev",
+		HTTPClient:        hs.Client(),
+		Now:               func() time.Time { return now },
+	})
+	defer v.Logout()
+
+	if _, err := v.BeginPasswordLogin(t.Context(), email, []byte(password), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	v.Lock()
+
+	// Attempt 1 (wrong password) sets 1s backoff.
+	if err := v.UnlockPassword([]byte("wrong-1")); err == nil || errors.Is(err, vault.ErrUnlockRateLimited) {
+		t.Fatalf("attempt 1 = %v, want password error", err)
+	}
+	// Immediate retry is rate-limited even before computing KDF.
+	if err := v.UnlockPassword([]byte(password)); !errors.Is(err, vault.ErrUnlockRateLimited) {
+		t.Fatalf("immediate retry = %v, want ErrUnlockRateLimited", err)
+	}
+
+	// Advance past 1s backoff; a valid unlock resets failure counter.
+	now = now.Add(2 * time.Second)
+	if err := v.UnlockPassword([]byte(password)); err != nil {
+		t.Fatalf("UnlockPassword after backoff = %v", err)
+	}
+	v.Lock()
+
+	// Now exhaust all 3 attempts: 1s backoff, 2s backoff, then purge.
+	if err := v.UnlockPassword([]byte("bad-1")); err == nil || errors.Is(err, vault.ErrMaxUnlockAttempts) {
+		t.Fatalf("fail 1 = %v", err)
+	}
+	now = now.Add(2 * time.Second)
+	if err := v.UnlockPassword([]byte("bad-2")); err == nil || errors.Is(err, vault.ErrMaxUnlockAttempts) {
+		t.Fatalf("fail 2 = %v", err)
+	}
+	// After 1s (< 2s backoff), still rate-limited.
+	now = now.Add(1 * time.Second)
+	if err := v.UnlockPassword([]byte("bad-3")); !errors.Is(err, vault.ErrUnlockRateLimited) {
+		t.Fatalf("fail 3 early = %v, want ErrUnlockRateLimited", err)
+	}
+
+	// After full 2s backoff, attempt 3 reaches MaxUnlockAttempts and purges session.
+	now = now.Add(2 * time.Second)
+	if err := v.UnlockPassword([]byte("bad-3")); !errors.Is(err, vault.ErrMaxUnlockAttempts) {
+		t.Fatalf("fail 3 = %v, want ErrMaxUnlockAttempts", err)
+	}
+	if v.State() != bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT {
+		t.Fatalf("expected LOGGED_OUT after lockout purge, got %v", v.State())
+	}
+	if err := v.UnlockPassword([]byte(password)); !errors.Is(err, vault.ErrLoggedOut) {
+		t.Fatalf("unlock after purge = %v, want ErrLoggedOut", err)
+	}
+}

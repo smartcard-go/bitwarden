@@ -19,12 +19,16 @@ import (
 	"github.com/smartcard-go/daemonkit/memsec"
 )
 
-func (a *App) resolvePasswordInput(val, prompt string) (string, error) {
+func (a *App) resolveSecretInput(val, envHint, prompt, flagName string) (string, error) {
 	if val != "-" {
+		if val != "" && flagName != "" && a.Err != nil {
+			_, _ = fmt.Fprintf(a.Err, "Warning: passing --%s on the command line exposes secrets in shell history and process lists; use --%s - instead.\n", flagName, flagName)
+		}
 		return val, nil
 	}
 	if a.In != nil && !termio.IsTerminalReader(a.In) {
-		raw, err := io.ReadAll(a.In)
+		raw, err := io.ReadAll(io.LimitReader(a.In, 1<<20))
+		defer memsec.WipeBytes(raw)
 		if err != nil {
 			return "", err
 		}
@@ -33,7 +37,7 @@ func (a *App) resolvePasswordInput(val, prompt string) (string, error) {
 			return trimmed, nil
 		}
 	}
-	pwBytes, err := a.Prompter.Secret("BITWARDEN_ITEM_PASSWORD", prompt)
+	pwBytes, err := a.Prompter.Secret(envHint, prompt)
 	if err != nil {
 		return "", err
 	}
@@ -79,12 +83,16 @@ func (a *App) itemCreateCmd() *cobra.Command {
 				ct = bitwardenv1.CipherType_CIPHER_TYPE_LOGIN
 			}
 
-			resolvedPass, err := a.resolvePasswordInput(password, "Item password: ")
+			resolvedPass, err := a.resolveSecretInput(password, "BITWARDEN_ITEM_PASSWORD", "Item password: ", "password")
+			if err != nil {
+				return err
+			}
+			resolvedTOTP, err := a.resolveSecretInput(totp, "BITWARDEN_ITEM_TOTP", "TOTP secret: ", "totp")
 			if err != nil {
 				return err
 			}
 
-			customFields, err := parseCustomFieldSpecs(fields, hiddenFields)
+			customFields, err := a.parseCustomFieldSpecs(fields, hiddenFields)
 			if err != nil {
 				return err
 			}
@@ -103,7 +111,7 @@ func (a *App) itemCreateCmd() *cobra.Command {
 				login := &bitwardenv1.LoginData{
 					Username: username,
 					Password: resolvedPass,
-					Totp:     totp,
+					Totp:     resolvedTOTP,
 				}
 				for _, u := range uris {
 					if strings.TrimSpace(u) != "" {
@@ -114,13 +122,21 @@ func (a *App) itemCreateCmd() *cobra.Command {
 			case bitwardenv1.CipherType_CIPHER_TYPE_SECURE_NOTE:
 				// Notes field handles secure note content.
 			case bitwardenv1.CipherType_CIPHER_TYPE_CARD:
+				resolvedNum, nerr := a.resolveSecretInput(number, "BITWARDEN_CARD_NUMBER", "Card number: ", "number")
+				if nerr != nil {
+					return nerr
+				}
+				resolvedCode, cerr := a.resolveSecretInput(code, "BITWARDEN_CARD_CODE", "Card security code: ", "code")
+				if cerr != nil {
+					return cerr
+				}
 				detail.Card = &bitwardenv1.CardData{
 					CardholderName: cardholder,
 					Brand:          brand,
-					Number:         number,
+					Number:         resolvedNum,
 					ExpMonth:       expMonth,
 					ExpYear:        expYear,
-					Code:           code,
+					Code:           resolvedCode,
 				}
 			case bitwardenv1.CipherType_CIPHER_TYPE_IDENTITY:
 				detail.Identity = &bitwardenv1.IdentityData{
@@ -153,17 +169,17 @@ func (a *App) itemCreateCmd() *cobra.Command {
 	f.StringVar(&username, "username", "", "login or identity username")
 	f.StringVar(&password, "password", "", "login password (use '-' to read piped stdin or prompt)")
 	f.StringArrayVar(&uris, "uri", nil, "login URI (repeatable)")
-	f.StringVar(&totp, "totp", "", "TOTP secret or otpauth:// URI")
+	f.StringVar(&totp, "totp", "", "TOTP secret or otpauth:// URI (use '-' to read piped stdin or prompt)")
 	f.StringVar(&cardholder, "cardholder", "", "cardholder name")
 	f.StringVar(&brand, "brand", "", "card brand")
-	f.StringVar(&number, "number", "", "card number")
+	f.StringVar(&number, "number", "", "card number (use '-' to read piped stdin or prompt)")
 	f.StringVar(&expMonth, "exp-month", "", "card expiration month")
 	f.StringVar(&expYear, "exp-year", "", "card expiration year")
-	f.StringVar(&code, "code", "", "card security code")
+	f.StringVar(&code, "code", "", "card security code (use '-' to read piped stdin or prompt)")
 	f.StringVar(&privKeyFile, "private-key-file", "", "path to SSH private key file (for --type ssh)")
 	f.StringVar(&pubKeyFile, "public-key-file", "", "path to SSH public key file (auto-derived from private key if omitted)")
 	f.StringArrayVar(&fields, "field", nil, "custom text field KEY=VALUE (repeatable)")
-	f.StringArrayVar(&hiddenFields, "hidden-field", nil, "custom hidden field KEY=VALUE (repeatable)")
+	f.StringArrayVar(&hiddenFields, "hidden-field", nil, "custom hidden field KEY=VALUE (use KEY=- to read piped stdin or prompt; repeatable)")
 
 	fileComp := func(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 		return nil, cobra.ShellCompDirectiveDefault
@@ -230,14 +246,18 @@ func (a *App) itemEditCmd() *cobra.Command {
 					it.Login.Username = username
 				}
 				if f.Changed("password") {
-					resolvedPass, perr := a.resolvePasswordInput(password, "New password: ")
+					resolvedPass, perr := a.resolveSecretInput(password, "BITWARDEN_ITEM_PASSWORD", "New password: ", "password")
 					if perr != nil {
 						return perr
 					}
 					it.Login.Password = resolvedPass
 				}
 				if f.Changed("totp") {
-					it.Login.Totp = totp
+					resolvedTOTP, terr := a.resolveSecretInput(totp, "BITWARDEN_ITEM_TOTP", "New TOTP secret: ", "totp")
+					if terr != nil {
+						return terr
+					}
+					it.Login.Totp = resolvedTOTP
 				}
 				if f.Changed("uri") {
 					it.Login.Uris = nil
@@ -266,7 +286,7 @@ func (a *App) itemEditCmd() *cobra.Command {
 				it.Fields = kept
 			}
 
-			updates, err := parseCustomFieldSpecs(fields, hiddenFields)
+			updates, err := a.parseCustomFieldSpecs(fields, hiddenFields)
 			if err != nil {
 				return err
 			}
@@ -303,9 +323,9 @@ func (a *App) itemEditCmd() *cobra.Command {
 	f.StringVar(&username, "username", "", "updated login username")
 	f.StringVar(&password, "password", "", "updated login password (use '-' to read piped stdin or prompt)")
 	f.StringArrayVar(&uris, "uri", nil, "replace login URIs (repeatable)")
-	f.StringVar(&totp, "totp", "", "updated TOTP secret or otpauth:// URI")
+	f.StringVar(&totp, "totp", "", "updated TOTP secret or otpauth:// URI (use '-' to read piped stdin or prompt)")
 	f.StringArrayVar(&fields, "field", nil, "set custom text field KEY=VALUE (repeatable)")
-	f.StringArrayVar(&hiddenFields, "hidden-field", nil, "set custom hidden field KEY=VALUE (repeatable)")
+	f.StringArrayVar(&hiddenFields, "hidden-field", nil, "set custom hidden field KEY=VALUE (use KEY=- to read piped stdin or prompt; repeatable)")
 	f.StringArrayVar(&removeFields, "remove-field", nil, "remove custom field by name (repeatable)")
 	return cmd
 }
@@ -415,16 +435,28 @@ func (a *App) folderDeleteCmd() *cobra.Command {
 	return cmd
 }
 
-func parseCustomFieldSpecs(textSpecs, hiddenSpecs []string) ([]*bitwardenv1.CustomField, error) {
+func (a *App) parseCustomFieldSpecs(textSpecs, hiddenSpecs []string) ([]*bitwardenv1.CustomField, error) {
 	var out []*bitwardenv1.CustomField
 	add := func(specs []string, fieldType int32) error {
 		for _, spec := range specs {
 			k, v, ok := strings.Cut(spec, "=")
-			if !ok || strings.TrimSpace(k) == "" {
+			name := strings.TrimSpace(k)
+			if !ok || name == "" {
 				return clierr.Usage("invalid custom field %q (expected KEY=VALUE)", spec)
 			}
+			if fieldType == 1 {
+				if v == "-" {
+					resolved, err := a.resolveSecretInput("-", "BITWARDEN_HIDDEN_FIELD", fmt.Sprintf("Hidden field %q value: ", name), "")
+					if err != nil {
+						return err
+					}
+					v = resolved
+				} else if v != "" && a.Err != nil {
+					_, _ = fmt.Fprintf(a.Err, "Warning: passing --hidden-field KEY=VALUE on the command line exposes secrets in shell history and process lists; use --hidden-field KEY=- instead.\n")
+				}
+			}
 			out = append(out, &bitwardenv1.CustomField{
-				Name:  strings.TrimSpace(k),
+				Name:  name,
 				Value: v,
 				Type:  fieldType,
 			})
@@ -443,6 +475,13 @@ func parseCustomFieldSpecs(textSpecs, hiddenSpecs []string) ([]*bitwardenv1.Cust
 func buildSSHKeyData(privKeyFile, pubKeyFile string) (*bitwardenv1.SshKeyData, error) {
 	sk := &bitwardenv1.SshKeyData{}
 	if strings.TrimSpace(privKeyFile) != "" {
+		fi, err := os.Stat(privKeyFile)
+		if err != nil {
+			return nil, clierr.Explain(fmt.Sprintf("cannot inspect SSH private key file %s", privKeyFile), err)
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			return nil, clierr.Usage("SSH private key file %s has unsafe permissions %04o (must not be group/world readable; run chmod 600)", privKeyFile, fi.Mode().Perm())
+		}
 		b, err := os.ReadFile(privKeyFile)
 		if err != nil {
 			return nil, clierr.Explain(fmt.Sprintf("cannot read SSH private key file %s", privKeyFile), err)

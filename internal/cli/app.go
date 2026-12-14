@@ -28,6 +28,7 @@ import (
 	"github.com/smartcard-go/bitwarden/internal/config"
 	"github.com/smartcard-go/clikit/logging"
 	"github.com/smartcard-go/daemonkit/ipc"
+	"github.com/smartcard-go/daemonkit/memsec"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -80,6 +81,9 @@ func NewApp() *App {
 // Main runs the bitwarden-client CLI with SIGINT cancellation and returns a
 // stable clikit/clierr exit code.
 func Main(args []string, version, commit string) int {
+	_ = memsec.HardenProcess()
+	defer memsec.PurgeSecretHeap()
+
 	a := NewApp()
 	if version != "" {
 		a.Version = version
@@ -225,7 +229,7 @@ func (a *App) clients() (bitwardenv1connect.AuthServiceClient, bitwardenv1connec
 	if a.DialTransport != nil {
 		tr = a.DialTransport(a.Config)
 	} else {
-		hc := ipc.NewClientHTTP(a.Config.Socket)
+		hc := newVerifiedClientHTTP(a.Config.Socket)
 		tr = connecthttp.NewTransport(hc, "http://bitwarden.local")
 	}
 	c := connect.NewClient(tr)

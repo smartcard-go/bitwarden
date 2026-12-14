@@ -110,6 +110,8 @@ func (v *Vault) purgeAllLocked() {
 	v.rawFolders = nil
 	v.lastSync = time.Time{}
 	v.lastRevisionDate = ""
+	v.failedUnlockAttempts = 0
+	v.unlockRetryAfter = time.Time{}
 	v.state = bitwardenv1.AuthState_AUTH_STATE_LOGGED_OUT
 }
 

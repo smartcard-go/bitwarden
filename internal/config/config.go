@@ -81,6 +81,7 @@ type ServerConfig struct {
 	Region            string
 	LockTimeout       time.Duration
 	MaxUnlockDuration time.Duration
+	MaxUnlockAttempts int
 	SyncInterval      time.Duration
 	LockOnScreenLock  bool
 	LockOnSleep       bool
@@ -135,6 +136,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		"region":              "us",
 		"lock-timeout":        "15m",
 		"max-unlock-duration": "0s",
+		"max-unlock-attempts": 5,
 		"sync-interval":       "5m",
 		"lock-on-screen-lock": true,
 		"lock-on-sleep":       true,
@@ -163,6 +165,7 @@ func LoadServer(cmd *cobra.Command, configFile string) (ServerConfig, error) {
 		Region:            resolveString(v, cmd, "region", "server.region", "region"),
 		LockTimeout:       resolveDuration(v, cmd, "lock-timeout", 15*time.Minute, "server.lock-timeout", "lock-timeout"),
 		MaxUnlockDuration: resolveDuration(v, cmd, "max-unlock-duration", 0, "server.max-unlock-duration", "max-unlock-duration"),
+		MaxUnlockAttempts: resolveInt(v, cmd, "max-unlock-attempts", 5, "server.max-unlock-attempts", "max-unlock-attempts"),
 		SyncInterval:      resolveDuration(v, cmd, "sync-interval", 5*time.Minute, "server.sync-interval", "sync-interval"),
 		LockOnScreenLock:  resolveBool(v, cmd, "lock-on-screen-lock", "server.lock-on-screen-lock", "lock-on-screen-lock"),
 		LockOnSleep:       resolveBool(v, cmd, "lock-on-sleep", "server.lock-on-sleep", "lock-on-sleep"),
@@ -280,6 +283,27 @@ func resolveBool(v *viper.Viper, cmd *cobra.Command, flagKey string, yamlKeys ..
 		}
 	}
 	return v.GetBool(flagKey)
+}
+
+func resolveInt(v *viper.Viper, cmd *cobra.Command, flagKey string, fallback int, yamlKeys ...string) int {
+	if cmd != nil && cmd.Flags().Changed(flagKey) {
+		return v.GetInt(flagKey)
+	}
+	if val, ok := lookupEnv(flagKey); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil {
+			return n
+		}
+		return v.GetInt(flagKey)
+	}
+	for _, k := range yamlKeys {
+		if v.InConfig(k) {
+			return v.GetInt(k)
+		}
+	}
+	if v.IsSet(flagKey) {
+		return v.GetInt(flagKey)
+	}
+	return fallback
 }
 
 func resolveDuration(v *viper.Viper, cmd *cobra.Command, flagKey string, fallback time.Duration, yamlKeys ...string) time.Duration {

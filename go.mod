@@ -10,6 +10,7 @@ tool (
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
 	connectrpc.com/connect/v2 v2.2.0
+	github.com/landlock-lsm/go-landlock v0.11.2
 	github.com/pquerna/otp v1.5.0
 	github.com/smartcard-go/clikit v0.0.0-20261214100715-a43ac227bb85
 	github.com/smartcard-go/ctap v0.0.0-20261211142218-4db09ff35a58
@@ -55,4 +56,5 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260819154853-08b0e4226688 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260819154853-08b0e4226688 // indirect
+	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect
 )

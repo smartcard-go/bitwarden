@@ -55,7 +55,12 @@ func NewConnectServer(opts Options) *connect.Server {
 // NewHandler mounts the Connect-RPC v2 server onto an *http.ServeMux.
 func NewHandler(opts Options) http.Handler {
 	mux := http.NewServeMux()
-	connecthttp.Mount(mux, NewConnectServer(opts))
+	connecthttp.Mount(
+		mux,
+		NewConnectServer(opts),
+		connecthttp.WithReadMaxBytes(4<<20),
+		connecthttp.WithRequireConnectProtocolHeader(),
+	)
 	return mux
 }
 

@@ -183,3 +183,89 @@ func TestClientAuthMethodPrecedence(t *testing.T) {
 		t.Fatalf("flag AuthMethod = %q, want password", flagCfg.AuthMethod)
 	}
 }
+
+func TestClientOutputFormatPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "empty-xdg"))
+
+	// 1) Default -> text, JSON=false.
+	defCfg, err := config.LoadClient(nil, "")
+	if err != nil {
+		t.Fatalf("LoadClient default: %v", err)
+	}
+	if defCfg.Output != "text" || defCfg.JSON {
+		t.Fatalf("default output = (%q, JSON=%v), want (text, false)", defCfg.Output, defCfg.JSON)
+	}
+
+	// 2) client.output: yaml and yml alias.
+	yamlCfgPath := filepath.Join(dir, "yaml.yaml")
+	if err := os.WriteFile(yamlCfgPath, []byte("client:\n  output: YML\n  json: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	yamlCfg, err := config.LoadClient(nil, yamlCfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient yaml file: %v", err)
+	}
+	if yamlCfg.Output != "yaml" || yamlCfg.JSON {
+		t.Fatalf("yaml config output = (%q, JSON=%v), want (yaml, false)", yamlCfg.Output, yamlCfg.JSON)
+	}
+
+	// 3) Legacy client.json: true without client.output -> json.
+	legacyJSONPath := filepath.Join(dir, "legacy-json.yaml")
+	if err := os.WriteFile(legacyJSONPath, []byte("client:\n  json: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg, err := config.LoadClient(nil, legacyJSONPath)
+	if err != nil {
+		t.Fatalf("LoadClient legacy json: %v", err)
+	}
+	if legacyCfg.Output != "json" || !legacyCfg.JSON {
+		t.Fatalf("legacy json output = (%q, JSON=%v), want (json, true)", legacyCfg.Output, legacyCfg.JSON)
+	}
+
+	// 4) Env var overrides config file.
+	t.Setenv("BITWARDEN_OUTPUT", "yaml")
+	envCfg, err := config.LoadClient(nil, legacyJSONPath)
+	if err != nil {
+		t.Fatalf("LoadClient BITWARDEN_OUTPUT: %v", err)
+	}
+	if envCfg.Output != "yaml" || envCfg.JSON {
+		t.Fatalf("env output = (%q, JSON=%v), want (yaml, false)", envCfg.Output, envCfg.JSON)
+	}
+
+	// 5) --json flag sets output=json, JSON=true even when BITWARDEN_OUTPUT=yaml.
+	newCmd := func() *cobra.Command {
+		c := &cobra.Command{Use: "test"}
+		var out string
+		var jsonFlag bool
+		c.Flags().StringVarP(&out, "output", "o", "text", "")
+		c.Flags().BoolVar(&jsonFlag, "json", false, "")
+		return c
+	}
+	cmdJSON := newCmd()
+	if err := cmdJSON.Flags().Set("json", "true"); err != nil {
+		t.Fatal(err)
+	}
+	flagJSONCfg, err := config.LoadClient(cmdJSON, yamlCfgPath)
+	if err != nil {
+		t.Fatalf("LoadClient --json: %v", err)
+	}
+	if flagJSONCfg.Output != "json" || !flagJSONCfg.JSON {
+		t.Fatalf("--json flag output = (%q, JSON=%v), want (json, true)", flagJSONCfg.Output, flagJSONCfg.JSON)
+	}
+
+	// 6) Conflicting --json and --output yaml must fail.
+	cmdConflict := newCmd()
+	_ = cmdConflict.Flags().Set("json", "true")
+	_ = cmdConflict.Flags().Set("output", "yaml")
+	if _, err := config.LoadClient(cmdConflict, ""); err == nil {
+		t.Fatal("expected error for conflicting --json and --output yaml flags")
+	}
+
+	// 7) Invalid output format must fail.
+	cmdBad := newCmd()
+	_ = cmdBad.Flags().Set("output", "xml")
+	if _, err := config.LoadClient(cmdBad, ""); err == nil {
+		t.Fatal("expected error for invalid --output xml")
+	}
+}

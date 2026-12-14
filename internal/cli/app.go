@@ -25,6 +25,7 @@ import (
 	"github.com/smartcard-go/bitwarden/internal/config"
 	"github.com/smartcard-go/clikit/logging"
 	"github.com/smartcard-go/daemonkit/ipc"
+	"go.yaml.in/yaml/v3"
 )
 
 // App holds runtime configuration, I/O streams, prompt hooks, and RPC transport
@@ -45,6 +46,7 @@ type App struct {
 	Socket     string
 	LogLevel   string
 	LogFormat  string
+	Output     string
 	JSON       bool
 	Timeout    time.Duration
 
@@ -125,7 +127,8 @@ func (a *App) rootCmd() *cobra.Command {
 	pf.StringVar(&a.Socket, "socket", ipc.DefaultSocketPath("bitwarden-server", "bw.sock"), "bitwarden-server Unix domain socket path")
 	pf.StringVar(&a.LogLevel, "log-level", "warn", "client log level: debug, info, warn, error")
 	pf.StringVar(&a.LogFormat, "log-format", "text", "client log format: text or json")
-	pf.BoolVar(&a.JSON, "json", false, "output structured JSON")
+	pf.StringVarP(&a.Output, "output", "o", "text", "output format: text, json, or yaml")
+	pf.BoolVar(&a.JSON, "json", false, "output structured JSON (shorthand for --output json)")
 	pf.DurationVar(&a.Timeout, "timeout", 30*time.Second, "RPC timeout for unary requests")
 
 	root.AddCommand(
@@ -184,6 +187,18 @@ func (a *App) rpcContext(parent context.Context) (context.Context, context.Cance
 	return context.WithCancel(parent)
 }
 
+func (a *App) isStructuredOutput() bool {
+	return a.Config.Output == "json" || a.Config.Output == "yaml"
+}
+
+// WriteOutput serializes v as JSON or YAML according to a.Config.Output.
+func (a *App) WriteOutput[T any](v T) error {
+	if a.Config.Output == "yaml" {
+		return a.WriteYAML(v)
+	}
+	return a.WriteJSON(v)
+}
+
 // WriteJSON serializes v using Go 1.27 encoding/json/v2 with 2-space indentation.
 func (a *App) WriteJSON[T any](v T) error {
 	if err := json.MarshalWrite(a.Out, v, jsontext.WithIndent("  ")); err != nil {
@@ -191,6 +206,17 @@ func (a *App) WriteJSON[T any](v T) error {
 	}
 	_, err := fmt.Fprintln(a.Out)
 	return err
+}
+
+// WriteYAML serializes v as YAML with 2-space indentation.
+func (a *App) WriteYAML[T any](v T) error {
+	enc := yaml.NewEncoder(a.Out)
+	enc.SetIndent(2)
+	if err := enc.Encode(v); err != nil {
+		_ = enc.Close()
+		return err
+	}
+	return enc.Close()
 }
 
 func (a *App) defaultAskLine(prompt string) (string, error) {

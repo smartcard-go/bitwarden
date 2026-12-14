@@ -54,11 +54,15 @@ Authenticate and query your vault from another terminal:
 # Passwordless FIDO2 PRF login (USB HID or NFC via smartcard-go/ctap)
 ./bin/bitwarden-client login --method fido
 
-# List, search, and read items
+# List, search, and read items (table, -o json, or -o yaml)
 ./bin/bitwarden-client item list --type login
-./bin/bitwarden-client item get "GitHub"
-./bin/bitwarden-client item password "GitHub" --raw
+./bin/bitwarden-client item get "GitHub" -o yaml
+./bin/bitwarden-client item get "GitHub" -f password --raw
+./bin/bitwarden-client item field "GitHub" card.number
 ./bin/bitwarden-client item totp "GitHub"
+
+# Enable live item/field shell completion (bash, zsh, or fish)
+source <(./bin/bitwarden-client completion zsh)
 
 # Lock & unlock offline (with password or FIDO2 PRF)
 ./bin/bitwarden-client lock

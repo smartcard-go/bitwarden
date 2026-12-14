@@ -18,24 +18,24 @@ import (
 )
 
 type statusJSON struct {
-	State         string    `json:"state"`
-	Email         string    `json:"email,omitempty"`
-	ServerURL     string    `json:"server_url,omitempty"`
-	AuthMethod    string    `json:"auth_method,omitempty"`
-	ItemCount     int32     `json:"item_count"`
-	FolderCount   int32     `json:"folder_count"`
-	LastSync      string    `json:"last_sync,omitempty"`
-	LockExpiresAt string    `json:"lock_expires_at,omitempty"`
-	ServerPID     int32     `json:"server_pid"`
-	Caller        *peerJSON `json:"caller,omitempty"`
+	State         string    `json:"state" yaml:"state"`
+	Email         string    `json:"email,omitempty" yaml:"email,omitempty"`
+	ServerURL     string    `json:"server_url,omitempty" yaml:"server_url,omitempty"`
+	AuthMethod    string    `json:"auth_method,omitempty" yaml:"auth_method,omitempty"`
+	ItemCount     int32     `json:"item_count" yaml:"item_count"`
+	FolderCount   int32     `json:"folder_count" yaml:"folder_count"`
+	LastSync      string    `json:"last_sync,omitempty" yaml:"last_sync,omitempty"`
+	LockExpiresAt string    `json:"lock_expires_at,omitempty" yaml:"lock_expires_at,omitempty"`
+	ServerPID     int32     `json:"server_pid" yaml:"server_pid"`
+	Caller        *peerJSON `json:"caller,omitempty" yaml:"caller,omitempty"`
 }
 
 type peerJSON struct {
-	UID  uint32 `json:"uid"`
-	GID  uint32 `json:"gid"`
-	PID  int32  `json:"pid"`
-	Comm string `json:"comm,omitempty"`
-	Exe  string `json:"exe,omitempty"`
+	UID  uint32 `json:"uid" yaml:"uid"`
+	GID  uint32 `json:"gid" yaml:"gid"`
+	PID  int32  `json:"pid" yaml:"pid"`
+	Comm string `json:"comm,omitempty" yaml:"comm,omitempty"`
+	Exe  string `json:"exe,omitempty" yaml:"exe,omitempty"`
 }
 
 func (a *App) statusCmd() *cobra.Command {
@@ -61,7 +61,7 @@ func (a *App) renderStatus(st *bitwardenv1.AuthStatus) error {
 	if st == nil {
 		return nil
 	}
-	if a.Config.JSON {
+	if a.isStructuredOutput() {
 		out := statusJSON{
 			State:       formatAuthState(st.State),
 			Email:       st.Email,
@@ -86,7 +86,7 @@ func (a *App) renderStatus(st *bitwardenv1.AuthStatus) error {
 				Exe:  st.Caller.Exe,
 			}
 		}
-		return a.WriteJSON(out)
+		return a.WriteOutput(out)
 	}
 
 	s := sheet.New(a.Out)
@@ -572,13 +572,13 @@ func (a *App) logoutCmd() *cobra.Command {
 }
 
 type fidoDeviceJSON struct {
-	Index        int32  `json:"index"`
-	Transport    string `json:"transport"`
-	Path         string `json:"path"`
-	Name         string `json:"name"`
-	Manufacturer string `json:"manufacturer,omitempty"`
-	Serial       string `json:"serial,omitempty"`
-	SupportsPRF  bool   `json:"supports_prf"`
+	Index        int32  `json:"index" yaml:"index"`
+	Transport    string `json:"transport" yaml:"transport"`
+	Path         string `json:"path" yaml:"path"`
+	Name         string `json:"name" yaml:"name"`
+	Manufacturer string `json:"manufacturer,omitempty" yaml:"manufacturer,omitempty"`
+	Serial       string `json:"serial,omitempty" yaml:"serial,omitempty"`
+	SupportsPRF  bool   `json:"supports_prf" yaml:"supports_prf"`
 }
 
 func (a *App) fidoCmd() *cobra.Command {
@@ -603,7 +603,7 @@ func (a *App) fidoCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.Config.JSON {
+			if a.isStructuredOutput() {
 				out := make([]fidoDeviceJSON, 0, len(resp.Devices))
 				for _, d := range resp.Devices {
 					out = append(out, fidoDeviceJSON{
@@ -616,7 +616,7 @@ func (a *App) fidoCmd() *cobra.Command {
 						SupportsPRF:  d.SupportsPrf,
 					})
 				}
-				return a.WriteJSON(out)
+				return a.WriteOutput(out)
 			}
 			if len(resp.Devices) == 0 {
 				_, err := fmt.Fprintln(a.Out, "No FIDO2 authenticators found.")

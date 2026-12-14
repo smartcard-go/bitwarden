@@ -22,4 +22,5 @@ client:
   # email: user@example.com
   transport: auto # auto, hid, or nfc
   timeout: 30s
-  json: false
+  output: text # text, json, or yaml
+  json: false # shorthand for output: json

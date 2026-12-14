@@ -14,9 +14,9 @@ import (
 )
 
 type syncJSON struct {
-	ItemCount   int32  `json:"item_count"`
-	FolderCount int32  `json:"folder_count"`
-	LastSync    string `json:"last_sync,omitempty"`
+	ItemCount   int32  `json:"item_count" yaml:"item_count"`
+	FolderCount int32  `json:"folder_count" yaml:"folder_count"`
+	LastSync    string `json:"last_sync,omitempty" yaml:"last_sync,omitempty"`
 }
 
 func (a *App) syncCmd() *cobra.Command {
@@ -34,7 +34,7 @@ func (a *App) syncCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.Config.JSON {
+			if a.isStructuredOutput() {
 				out := syncJSON{
 					ItemCount:   resp.ItemCount,
 					FolderCount: resp.FolderCount,
@@ -42,7 +42,7 @@ func (a *App) syncCmd() *cobra.Command {
 				if resp.LastSync != nil {
 					out.LastSync = resp.LastSync.AsTime().UTC().Format(time.RFC3339)
 				}
-				return a.WriteJSON(out)
+				return a.WriteOutput(out)
 			}
 			s := sheet.New(a.Out)
 			s.Row("Items", strconv.Itoa(int(resp.ItemCount)))
@@ -58,58 +58,87 @@ func (a *App) syncCmd() *cobra.Command {
 }
 
 type itemSummaryJSON struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Type           string   `json:"type"`
-	FolderID       string   `json:"folder_id,omitempty"`
-	Username       string   `json:"username,omitempty"`
-	URIs           []string `json:"uris,omitempty"`
-	Favorite       bool     `json:"favorite,omitempty"`
-	HasTOTP        bool     `json:"has_totp,omitempty"`
-	OrganizationID string   `json:"organization_id,omitempty"`
-	RevisionDate   string   `json:"revision_date,omitempty"`
+	ID             string   `json:"id" yaml:"id"`
+	Name           string   `json:"name" yaml:"name"`
+	Type           string   `json:"type" yaml:"type"`
+	FolderID       string   `json:"folder_id,omitempty" yaml:"folder_id,omitempty"`
+	Username       string   `json:"username,omitempty" yaml:"username,omitempty"`
+	URIs           []string `json:"uris,omitempty" yaml:"uris,omitempty"`
+	Favorite       bool     `json:"favorite,omitempty" yaml:"favorite,omitempty"`
+	HasTOTP        bool     `json:"has_totp,omitempty" yaml:"has_totp,omitempty"`
+	OrganizationID string   `json:"organization_id,omitempty" yaml:"organization_id,omitempty"`
+	RevisionDate   string   `json:"revision_date,omitempty" yaml:"revision_date,omitempty"`
 }
 
 type itemDetailJSON struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Type           string            `json:"type"`
-	FolderID       string            `json:"folder_id,omitempty"`
-	OrganizationID string            `json:"organization_id,omitempty"`
-	Favorite       bool              `json:"favorite,omitempty"`
-	Notes          string            `json:"notes,omitempty"`
-	Login          *loginDetailJSON  `json:"login,omitempty"`
-	Card           *cardDetailJSON   `json:"card,omitempty"`
-	Fields         []customFieldJSON `json:"fields,omitempty"`
-	RevisionDate   string            `json:"revision_date,omitempty"`
+	ID             string              `json:"id" yaml:"id"`
+	Name           string              `json:"name" yaml:"name"`
+	Type           string              `json:"type" yaml:"type"`
+	FolderID       string              `json:"folder_id,omitempty" yaml:"folder_id,omitempty"`
+	OrganizationID string              `json:"organization_id,omitempty" yaml:"organization_id,omitempty"`
+	Favorite       bool                `json:"favorite,omitempty" yaml:"favorite,omitempty"`
+	Notes          string              `json:"notes,omitempty" yaml:"notes,omitempty"`
+	Login          *loginDetailJSON    `json:"login,omitempty" yaml:"login,omitempty"`
+	Card           *cardDetailJSON     `json:"card,omitempty" yaml:"card,omitempty"`
+	Identity       *identityDetailJSON `json:"identity,omitempty" yaml:"identity,omitempty"`
+	Fields         []customFieldJSON   `json:"fields,omitempty" yaml:"fields,omitempty"`
+	RevisionDate   string              `json:"revision_date,omitempty" yaml:"revision_date,omitempty"`
 }
 
 type loginDetailJSON struct {
-	Username string   `json:"username,omitempty"`
-	Password string   `json:"password,omitempty"`
-	TOTP     string   `json:"totp,omitempty"`
-	URIs     []string `json:"uris,omitempty"`
+	Username string   `json:"username,omitempty" yaml:"username,omitempty"`
+	Password string   `json:"password,omitempty" yaml:"password,omitempty"`
+	TOTP     string   `json:"totp,omitempty" yaml:"totp,omitempty"`
+	URIs     []string `json:"uris,omitempty" yaml:"uris,omitempty"`
 }
 
 type cardDetailJSON struct {
-	CardholderName string `json:"cardholder_name,omitempty"`
-	Brand          string `json:"brand,omitempty"`
-	Number         string `json:"number,omitempty"`
-	ExpMonth       string `json:"exp_month,omitempty"`
-	ExpYear        string `json:"exp_year,omitempty"`
-	Code           string `json:"code,omitempty"`
+	CardholderName string `json:"cardholder_name,omitempty" yaml:"cardholder_name,omitempty"`
+	Brand          string `json:"brand,omitempty" yaml:"brand,omitempty"`
+	Number         string `json:"number,omitempty" yaml:"number,omitempty"`
+	ExpMonth       string `json:"exp_month,omitempty" yaml:"exp_month,omitempty"`
+	ExpYear        string `json:"exp_year,omitempty" yaml:"exp_year,omitempty"`
+	Code           string `json:"code,omitempty" yaml:"code,omitempty"`
+}
+
+type identityDetailJSON struct {
+	Title          string `json:"title,omitempty" yaml:"title,omitempty"`
+	FirstName      string `json:"first_name,omitempty" yaml:"first_name,omitempty"`
+	MiddleName     string `json:"middle_name,omitempty" yaml:"middle_name,omitempty"`
+	LastName       string `json:"last_name,omitempty" yaml:"last_name,omitempty"`
+	Username       string `json:"username,omitempty" yaml:"username,omitempty"`
+	Company        string `json:"company,omitempty" yaml:"company,omitempty"`
+	Email          string `json:"email,omitempty" yaml:"email,omitempty"`
+	Phone          string `json:"phone,omitempty" yaml:"phone,omitempty"`
+	Address1       string `json:"address1,omitempty" yaml:"address1,omitempty"`
+	Address2       string `json:"address2,omitempty" yaml:"address2,omitempty"`
+	Address3       string `json:"address3,omitempty" yaml:"address3,omitempty"`
+	City           string `json:"city,omitempty" yaml:"city,omitempty"`
+	State          string `json:"state,omitempty" yaml:"state,omitempty"`
+	PostalCode     string `json:"postal_code,omitempty" yaml:"postal_code,omitempty"`
+	Country        string `json:"country,omitempty" yaml:"country,omitempty"`
+	SSN            string `json:"ssn,omitempty" yaml:"ssn,omitempty"`
+	PassportNumber string `json:"passport_number,omitempty" yaml:"passport_number,omitempty"`
+	LicenseNumber  string `json:"license_number,omitempty" yaml:"license_number,omitempty"`
 }
 
 type customFieldJSON struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-	Type  int32  `json:"type"`
+	Name  string `json:"name" yaml:"name"`
+	Value string `json:"value" yaml:"value"`
+	Type  int32  `json:"type" yaml:"type"`
+}
+
+type fieldResultJSON struct {
+	Field            string `json:"field" yaml:"field"`
+	Value            string `json:"value" yaml:"value"`
+	Period           int32  `json:"period,omitempty" yaml:"period,omitempty"`
+	RemainingSeconds int32  `json:"remaining_seconds,omitempty" yaml:"remaining_seconds,omitempty"`
 }
 
 type totpJSON struct {
-	Code             string `json:"code"`
-	Period           int32  `json:"period"`
-	RemainingSeconds int32  `json:"remaining_seconds"`
+	Code             string `json:"code" yaml:"code"`
+	Period           int32  `json:"period" yaml:"period"`
+	RemainingSeconds int32  `json:"remaining_seconds" yaml:"remaining_seconds"`
 }
 
 func (a *App) itemCmd() *cobra.Command {
@@ -121,6 +150,7 @@ func (a *App) itemCmd() *cobra.Command {
 		a.itemListCmd(),
 		a.itemSearchCmd(),
 		a.itemGetCmd(),
+		a.itemFieldCmd(),
 		a.itemFieldShortcutCmd("password", "print only the password for an item"),
 		a.itemFieldShortcutCmd("username", "print only the username for an item"),
 		a.itemTOTPCmd(),
@@ -178,7 +208,7 @@ func (a *App) runListItems(cmd *cobra.Command, req *bitwardenv1.ListItemsRequest
 	if err != nil {
 		return err
 	}
-	if a.Config.JSON {
+	if a.isStructuredOutput() {
 		out := make([]itemSummaryJSON, 0, len(resp.Items))
 		for _, it := range resp.Items {
 			out = append(out, itemSummaryJSON{
@@ -194,7 +224,7 @@ func (a *App) runListItems(cmd *cobra.Command, req *bitwardenv1.ListItemsRequest
 				RevisionDate:   it.RevisionDate,
 			})
 		}
-		return a.WriteJSON(out)
+		return a.WriteOutput(out)
 	}
 	if len(resp.Items) == 0 {
 		_, err := fmt.Fprintln(a.Out, "No items found.")
@@ -219,34 +249,20 @@ func (a *App) itemGetCmd() *cobra.Command {
 		Short: "decrypt and display one vault item (or a specific field)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if field != "" {
+				return a.runGetItemField(cmd, args[0], field, raw)
+			}
+
 			_, vc := a.clients()
 			ctx, cancel := a.rpcContext(cmd.Context())
 			defer cancel()
-
-			if field != "" {
-				resp, err := vc.GetItemField(ctx, &bitwardenv1.GetItemFieldRequest{
-					Query: args[0],
-					Field: field,
-				})
-				if err != nil {
-					return err
-				}
-				if a.Config.JSON {
-					return a.WriteJSON(map[string]string{"field": field, "value": resp.Value})
-				}
-				if raw {
-					return a.printRaw(resp.Value)
-				}
-				_, err = fmt.Fprintln(a.Out, resp.Value)
-				return err
-			}
 
 			resp, err := vc.GetItem(ctx, &bitwardenv1.GetItemRequest{Query: args[0]})
 			if err != nil {
 				return err
 			}
 			it := resp.Item
-			if a.Config.JSON {
+			if a.isStructuredOutput() {
 				out := itemDetailJSON{
 					ID:             it.Id,
 					Name:           it.Name,
@@ -279,10 +295,32 @@ func (a *App) itemGetCmd() *cobra.Command {
 						Code:           it.Card.Code,
 					}
 				}
+				if it.Identity != nil {
+					out.Identity = &identityDetailJSON{
+						Title:          it.Identity.Title,
+						FirstName:      it.Identity.FirstName,
+						MiddleName:     it.Identity.MiddleName,
+						LastName:       it.Identity.LastName,
+						Username:       it.Identity.Username,
+						Company:        it.Identity.Company,
+						Email:          it.Identity.Email,
+						Phone:          it.Identity.Phone,
+						Address1:       it.Identity.Address1,
+						Address2:       it.Identity.Address2,
+						Address3:       it.Identity.Address3,
+						City:           it.Identity.City,
+						State:          it.Identity.State,
+						PostalCode:     it.Identity.PostalCode,
+						Country:        it.Identity.Country,
+						SSN:            it.Identity.Ssn,
+						PassportNumber: it.Identity.PassportNumber,
+						LicenseNumber:  it.Identity.LicenseNumber,
+					}
+				}
 				for _, f := range it.Fields {
 					out.Fields = append(out.Fields, customFieldJSON{Name: f.Name, Value: f.Value, Type: f.Type})
 				}
-				return a.WriteJSON(out)
+				return a.WriteOutput(out)
 			}
 
 			s := sheet.New(a.Out)
@@ -330,6 +368,43 @@ func (a *App) itemGetCmd() *cobra.Command {
 					s.Row("Expires", it.Card.ExpMonth+"/"+it.Card.ExpYear)
 				}
 			}
+			if it.Identity != nil {
+				s.Section("Identity")
+				maskVal := func(v string) string {
+					if showPassword || v == "" {
+						return v
+					}
+					return "••••••••"
+				}
+				idRows := []struct {
+					label string
+					val   string
+				}{
+					{"Title", it.Identity.Title},
+					{"First name", it.Identity.FirstName},
+					{"Middle name", it.Identity.MiddleName},
+					{"Last name", it.Identity.LastName},
+					{"Username", it.Identity.Username},
+					{"Company", it.Identity.Company},
+					{"Email", it.Identity.Email},
+					{"Phone", it.Identity.Phone},
+					{"Address 1", it.Identity.Address1},
+					{"Address 2", it.Identity.Address2},
+					{"Address 3", it.Identity.Address3},
+					{"City", it.Identity.City},
+					{"State", it.Identity.State},
+					{"Postal code", it.Identity.PostalCode},
+					{"Country", it.Identity.Country},
+					{"SSN", maskVal(it.Identity.Ssn)},
+					{"Passport number", maskVal(it.Identity.PassportNumber)},
+					{"License number", maskVal(it.Identity.LicenseNumber)},
+				}
+				for _, r := range idRows {
+					if r.val != "" {
+						s.Row(r.label, r.val)
+					}
+				}
+			}
 			if it.Notes != "" {
 				s.Section("Notes")
 				s.Row("Notes", it.Notes)
@@ -347,10 +422,51 @@ func (a *App) itemGetCmd() *cobra.Command {
 			return s.Flush()
 		},
 	}
-	cmd.Flags().StringVar(&field, "field", "", "extract a single field (password, username, totp, notes, uri, or custom name)")
+	cmd.Flags().StringVarP(&field, "field", "f", "", "extract a single field selector (password, username, totp, uri, card.number, identity.email, fields.<name>, ...)")
 	cmd.Flags().BoolVar(&raw, "raw", false, "print bare field value without trailing newline when piped")
 	cmd.Flags().BoolVar(&showPassword, "show-password", false, "reveal masked secrets in table output")
 	return cmd
+}
+
+func (a *App) itemFieldCmd() *cobra.Command {
+	var raw bool
+	cmd := &cobra.Command{
+		Use:   "field ID_OR_NAME FIELD",
+		Short: "decrypt and print a single item field selector",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.runGetItemField(cmd, args[0], args[1], raw)
+		},
+	}
+	cmd.Flags().BoolVar(&raw, "raw", false, "print bare field value without trailing newline when piped")
+	return cmd
+}
+
+func (a *App) runGetItemField(cmd *cobra.Command, query, field string, raw bool) error {
+	_, vc := a.clients()
+	ctx, cancel := a.rpcContext(cmd.Context())
+	defer cancel()
+
+	resp, err := vc.GetItemField(ctx, &bitwardenv1.GetItemFieldRequest{
+		Query: query,
+		Field: field,
+	})
+	if err != nil {
+		return err
+	}
+	if a.isStructuredOutput() {
+		return a.WriteOutput(fieldResultJSON{
+			Field:            field,
+			Value:            resp.Value,
+			Period:           resp.TotpPeriod,
+			RemainingSeconds: resp.TotpRemainingSeconds,
+		})
+	}
+	if raw {
+		return a.printRaw(resp.Value)
+	}
+	_, err = fmt.Fprintln(a.Out, resp.Value)
+	return err
 }
 
 func (a *App) itemFieldShortcutCmd(field, short string) *cobra.Command {
@@ -371,8 +487,8 @@ func (a *App) itemFieldShortcutCmd(field, short string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.Config.JSON {
-				return a.WriteJSON(map[string]string{field: resp.Value})
+			if a.isStructuredOutput() {
+				return a.WriteOutput(map[string]string{field: resp.Value})
 			}
 			if raw {
 				return a.printRaw(resp.Value)
@@ -403,8 +519,8 @@ func (a *App) itemTOTPCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.Config.JSON {
-				return a.WriteJSON(totpJSON{
+			if a.isStructuredOutput() {
+				return a.WriteOutput(totpJSON{
 					Code:             resp.Value,
 					Period:           resp.TotpPeriod,
 					RemainingSeconds: resp.TotpRemainingSeconds,
@@ -422,8 +538,8 @@ func (a *App) itemTOTPCmd() *cobra.Command {
 }
 
 type folderJSON struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID   string `json:"id" yaml:"id"`
+	Name string `json:"name" yaml:"name"`
 }
 
 func (a *App) folderCmd() *cobra.Command {
@@ -444,12 +560,12 @@ func (a *App) folderCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.Config.JSON {
+			if a.isStructuredOutput() {
 				out := make([]folderJSON, 0, len(resp.Folders))
 				for _, f := range resp.Folders {
 					out = append(out, folderJSON{ID: f.Id, Name: f.Name})
 				}
-				return a.WriteJSON(out)
+				return a.WriteOutput(out)
 			}
 			if len(resp.Folders) == 0 {
 				_, err := fmt.Fprintln(a.Out, "No folders found.")

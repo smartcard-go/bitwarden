@@ -2,7 +2,9 @@ package vault
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	bitwardenv1 "github.com/smartcard-go/bitwarden/gen/bitwarden/v1"
 	"github.com/smartcard-go/bitwarden/internal/bwapi"
@@ -191,57 +193,313 @@ type FieldValue struct {
 	TOTPRemainingSeconds int32
 }
 
-// GetItemField decrypts a single field ("password", "username", "totp", "notes",
-// "uri", or custom field name) from the matching item.
+// GetItemField decrypts a single field (such as password, username, totp, uri,
+// uri.1, card.number, identity.email, notes, or fields.<name>) from the matching item.
 func (v *Vault) GetItemField(query, field string) (*FieldValue, error) {
 	detail, err := v.GetItem(query)
 	if err != nil {
 		return nil, err
 	}
-	switch strings.ToLower(strings.TrimSpace(field)) {
-	case "password":
-		if detail.Login == nil || detail.Login.Password == "" {
-			return nil, ErrFieldNotFound
-		}
-		return &FieldValue{Value: detail.Login.Password}, nil
-	case "username":
-		if detail.Login != nil && detail.Login.Username != "" {
-			return &FieldValue{Value: detail.Login.Username}, nil
-		}
-		if detail.Identity != nil && detail.Identity.Username != "" {
-			return &FieldValue{Value: detail.Identity.Username}, nil
-		}
+	return extractItemField(detail, field, v.now())
+}
+
+func extractItemField(detail *bitwardenv1.ItemDetail, field string, now time.Time) (*FieldValue, error) {
+	rawField := strings.TrimSpace(field)
+	if rawField == "" {
 		return nil, ErrFieldNotFound
-	case "totp":
-		if detail.Login == nil || detail.Login.Totp == "" {
-			return nil, ErrNoTOTP
-		}
-		code, period, rem, err := bwcrypto.GenerateTOTP(detail.Login.Totp, v.now())
-		if err != nil {
-			return nil, err
-		}
-		return &FieldValue{
-			Value:                code,
-			TOTPPeriod:           int32(period),
-			TOTPRemainingSeconds: int32(rem),
-		}, nil
-	case "notes":
-		if detail.Notes == "" {
-			return nil, ErrFieldNotFound
-		}
-		return &FieldValue{Value: detail.Notes}, nil
-	case "uri":
-		if detail.Login == nil || len(detail.Login.Uris) == 0 {
-			return nil, ErrFieldNotFound
-		}
-		return &FieldValue{Value: detail.Login.Uris[0].Uri}, nil
-	default:
-		for _, f := range detail.Fields {
-			if strings.EqualFold(f.Name, field) {
-				return &FieldValue{Value: f.Value}, nil
-			}
+	}
+	key := strings.ToLower(rawField)
+
+	if name, ok := cutPrefixCaseInsensitive(rawField, "fields."); ok {
+		if val, found := lookupCustomField(detail.Fields, name); found {
+			return &FieldValue{Value: val}, nil
 		}
 		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
+	}
+	if name, ok := cutPrefixCaseInsensitive(rawField, "field."); ok {
+		if val, found := lookupCustomField(detail.Fields, name); found {
+			return &FieldValue{Value: val}, nil
+		}
+		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
+	}
+
+	if sub, ok := strings.CutPrefix(key, "login."); ok {
+		return extractLoginField(detail.Login, sub, field, now)
+	}
+	if sub, ok := strings.CutPrefix(key, "card."); ok {
+		if val := lookupCardField(detail.Card, sub); val != "" {
+			return &FieldValue{Value: val}, nil
+		}
+		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
+	}
+	if sub, ok := strings.CutPrefix(key, "identity."); ok {
+		if val := lookupIdentityField(detail.Identity, sub); val != "" {
+			return &FieldValue{Value: val}, nil
+		}
+		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
+	}
+
+	if idxStr, ok := strings.CutPrefix(key, "uri."); ok {
+		return extractIndexedURI(detail.Login, idxStr, field)
+	}
+	if idxStr, ok := strings.CutPrefix(key, "uris."); ok {
+		return extractIndexedURI(detail.Login, idxStr, field)
+	}
+
+	// Special TOTP handling: bare "totp" returns ErrNoTOTP unless login TOTP or a custom "totp" field exists.
+	if key == "totp" {
+		if detail.Login != nil && detail.Login.Totp != "" {
+			return generateTOTPField(detail.Login.Totp, now)
+		}
+		if val, found := lookupCustomField(detail.Fields, rawField); found && strings.TrimSpace(val) != "" {
+			if fv, err := generateTOTPField(val, now); err == nil {
+				return fv, nil
+			}
+			return &FieldValue{Value: val}, nil
+		}
+		return nil, ErrNoTOTP
+	}
+
+	if val, ok := lookupUnprefixedField(detail, key); ok {
+		return &FieldValue{Value: val}, nil
+	}
+
+	if !strings.Contains(key, ".") {
+		if val, found := lookupCustomField(detail.Fields, rawField); found {
+			return &FieldValue{Value: val}, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, field)
+}
+
+func extractLoginField(login *bitwardenv1.LoginData, sub, orig string, now time.Time) (*FieldValue, error) {
+	if sub == "totp" {
+		if login == nil || login.Totp == "" {
+			return nil, ErrNoTOTP
+		}
+		return generateTOTPField(login.Totp, now)
+	}
+	if idxStr, ok := strings.CutPrefix(sub, "uri."); ok {
+		return extractIndexedURI(login, idxStr, orig)
+	}
+	if idxStr, ok := strings.CutPrefix(sub, "uris."); ok {
+		return extractIndexedURI(login, idxStr, orig)
+	}
+	if login == nil {
+		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, orig)
+	}
+	switch sub {
+	case "password":
+		if login.Password != "" {
+			return &FieldValue{Value: login.Password}, nil
+		}
+	case "username":
+		if login.Username != "" {
+			return &FieldValue{Value: login.Username}, nil
+		}
+	case "totp_secret":
+		if login.Totp != "" {
+			return &FieldValue{Value: login.Totp}, nil
+		}
+	case "uri":
+		if len(login.Uris) > 0 && login.Uris[0].Uri != "" {
+			return &FieldValue{Value: login.Uris[0].Uri}, nil
+		}
+	case "uris":
+		if joined := joinLoginURIs(login.Uris); joined != "" {
+			return &FieldValue{Value: joined}, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, orig)
+}
+
+func extractIndexedURI(login *bitwardenv1.LoginData, idxStr, orig string) (*FieldValue, error) {
+	idx, err := strconv.Atoi(idxStr)
+	if err != nil || idx < 0 || login == nil || idx >= len(login.Uris) || login.Uris[idx].Uri == "" {
+		return nil, fmt.Errorf("%w: %s", ErrFieldNotFound, orig)
+	}
+	return &FieldValue{Value: login.Uris[idx].Uri}, nil
+}
+
+func lookupUnprefixedField(detail *bitwardenv1.ItemDetail, key string) (string, bool) {
+	switch key {
+	case "id":
+		return detail.Id, detail.Id != ""
+	case "name":
+		return detail.Name, detail.Name != ""
+	case "type":
+		t := detailCipherTypeString(detail.Type)
+		return t, t != ""
+	case "folder_id":
+		return detail.FolderId, detail.FolderId != ""
+	case "organization_id":
+		return detail.OrganizationId, detail.OrganizationId != ""
+	case "revision_date":
+		return detail.RevisionDate, detail.RevisionDate != ""
+	case "notes":
+		return detail.Notes, detail.Notes != ""
+	case "password":
+		if detail.Login != nil && detail.Login.Password != "" {
+			return detail.Login.Password, true
+		}
+		return "", false
+	case "username":
+		if detail.Login != nil && detail.Login.Username != "" {
+			return detail.Login.Username, true
+		}
+		if detail.Identity != nil && detail.Identity.Username != "" {
+			return detail.Identity.Username, true
+		}
+		return "", false
+	case "totp_secret":
+		if detail.Login != nil && detail.Login.Totp != "" {
+			return detail.Login.Totp, true
+		}
+		return "", false
+	case "uri":
+		if detail.Login != nil && len(detail.Login.Uris) > 0 && detail.Login.Uris[0].Uri != "" {
+			return detail.Login.Uris[0].Uri, true
+		}
+		return "", false
+	case "uris":
+		if detail.Login != nil {
+			joined := joinLoginURIs(detail.Login.Uris)
+			return joined, joined != ""
+		}
+		return "", false
+	}
+
+	if v := lookupCardField(detail.Card, key); v != "" {
+		return v, true
+	}
+	if v := lookupIdentityField(detail.Identity, key); v != "" {
+		return v, true
+	}
+	return "", false
+}
+
+func lookupCardField(card *bitwardenv1.CardData, key string) string {
+	if card == nil {
+		return ""
+	}
+	switch key {
+	case "cardholder_name", "cardholder":
+		return card.CardholderName
+	case "brand":
+		return card.Brand
+	case "number", "card_number":
+		return card.Number
+	case "exp_month":
+		return card.ExpMonth
+	case "exp_year":
+		return card.ExpYear
+	case "code", "cvv":
+		return card.Code
+	default:
+		return ""
+	}
+}
+
+func lookupIdentityField(id *bitwardenv1.IdentityData, key string) string {
+	if id == nil {
+		return ""
+	}
+	switch key {
+	case "title":
+		return id.Title
+	case "first_name":
+		return id.FirstName
+	case "middle_name":
+		return id.MiddleName
+	case "last_name":
+		return id.LastName
+	case "username":
+		return id.Username
+	case "company":
+		return id.Company
+	case "email":
+		return id.Email
+	case "phone":
+		return id.Phone
+	case "address1":
+		return id.Address1
+	case "address2":
+		return id.Address2
+	case "address3":
+		return id.Address3
+	case "city":
+		return id.City
+	case "state":
+		return id.State
+	case "postal_code":
+		return id.PostalCode
+	case "country":
+		return id.Country
+	case "ssn":
+		return id.Ssn
+	case "passport_number":
+		return id.PassportNumber
+	case "license_number":
+		return id.LicenseNumber
+	default:
+		return ""
+	}
+}
+
+func generateTOTPField(seed string, now time.Time) (*FieldValue, error) {
+	code, period, rem, err := bwcrypto.GenerateTOTP(seed, now)
+	if err != nil {
+		return nil, err
+	}
+	return &FieldValue{
+		Value:                code,
+		TOTPPeriod:           int32(period),
+		TOTPRemainingSeconds: int32(rem),
+	}, nil
+}
+
+func joinLoginURIs(uris []*bitwardenv1.LoginUri) string {
+	if len(uris) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(uris))
+	for _, u := range uris {
+		if u != nil && u.Uri != "" {
+			parts = append(parts, u.Uri)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func lookupCustomField(fields []*bitwardenv1.CustomField, name string) (string, bool) {
+	trimmed := strings.TrimSpace(name)
+	for _, f := range fields {
+		if strings.EqualFold(f.Name, trimmed) {
+			return f.Value, true
+		}
+	}
+	return "", false
+}
+
+func cutPrefixCaseInsensitive(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return "", false
+	}
+	return s[len(prefix):], true
+}
+
+func detailCipherTypeString(t bitwardenv1.CipherType) string {
+	switch t {
+	case bitwardenv1.CipherType_CIPHER_TYPE_LOGIN:
+		return "login"
+	case bitwardenv1.CipherType_CIPHER_TYPE_SECURE_NOTE:
+		return "note"
+	case bitwardenv1.CipherType_CIPHER_TYPE_CARD:
+		return "card"
+	case bitwardenv1.CipherType_CIPHER_TYPE_IDENTITY:
+		return "identity"
+	default:
+		return ""
 	}
 }
 

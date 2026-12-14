@@ -240,3 +240,186 @@ func TestMaxUnlockDurationAndLockWithReasonWithSynctest(t *testing.T) {
 		v.Logout()
 	})
 }
+
+func TestVaultGetItemFieldSelectors(t *testing.T) {
+	const email = "alice@example.com"
+	const password = "selector-password-123"
+	const kdfIters = 100
+
+	mk, err := bwcrypto.DeriveMasterKey([]byte(password), email, bwcrypto.KDFParams{
+		Type:       bwcrypto.KDFTypePBKDF2,
+		Iterations: kdfIters,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedHash, err := bwcrypto.MasterPasswordHash(mk, []byte(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stretched, err := bwcrypto.StretchKey(mk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stretched.Clear()
+
+	userKeyRaw := make([]byte, 64)
+	_, _ = rand.Read(userKeyRaw)
+	userSym, err := bwcrypto.ParseSymKey(userKeyRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer userSym.Clear()
+
+	enc := func(s string) string {
+		out, err := bwcrypto.EncryptSym([]byte(s), userSym)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	protectedKey, err := bwcrypto.EncryptSym(userKeyRaw, stretched)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /identity/accounts/prelogin", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, bwapi.PreloginResponse{Kdf: bwcrypto.KDFTypePBKDF2, KdfIterations: kdfIters})
+	})
+	mux.HandleFunc("POST /identity/connect/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("password") != expectedHash {
+			http.Error(w, "invalid", http.StatusBadRequest)
+			return
+		}
+		_ = json.MarshalWrite(w, bwapi.TokenResponse{
+			AccessToken: "at", RefreshToken: "rt", ExpiresIn: 3600, TokenType: "Bearer", Key: protectedKey,
+		})
+	})
+	mux.HandleFunc("GET /api/sync", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, bwapi.SyncResponse{
+			Profile: &bwapi.ProfileResponse{ID: "u1", Email: email},
+			Ciphers: []bwapi.CipherResponse{
+				{
+					ID:    "login-1",
+					Type:  1,
+					Name:  enc("GitHub"),
+					Notes: enc("work login"),
+					Login: &bwapi.LoginAPI{
+						Username: enc("octocat"),
+						Password: enc("gh-pass"),
+						Totp:     enc("GEZDGNBVGY3TQOJQ"),
+						Uris: []bwapi.LoginURIAPI{
+							{URI: enc("https://github.com/login")},
+							{URI: enc("https://api.github.com")},
+						},
+					},
+					Fields: []bwapi.FieldAPI{
+						{Name: enc("API_KEY"), Value: enc("tok-123"), Type: 1},
+						{Name: enc("email"), Value: enc("custom@example.com"), Type: 0},
+					},
+				},
+				{
+					ID:   "card-1",
+					Type: 3,
+					Name: enc("Corp Card"),
+					Card: &bwapi.CardAPI{
+						CardholderName: enc("Alice Example"),
+						Brand:          enc("Visa"),
+						Number:         enc("4111222233334444"),
+						ExpMonth:       enc("12"),
+						ExpYear:        enc("2030"),
+						Code:           enc("987"),
+					},
+				},
+				{
+					ID:   "id-1",
+					Type: 4,
+					Name: enc("Personal ID"),
+					Identity: &bwapi.IdentityAPI{
+						FirstName: enc("Alice"),
+						LastName:  enc("Example"),
+						Username:  enc("alice.id"),
+						Email:     enc("alice@identity.test"),
+						Phone:     enc("+46700000000"),
+						SSN:       enc("123-45-6789"),
+					},
+				},
+			},
+		})
+	})
+
+	hs := httptest.NewServer(mux)
+	defer hs.Close()
+
+	v := vault.New(vault.Options{
+		DefaultServerURL:  hs.URL,
+		AllowInsecureHTTP: true,
+		DeviceID:          "dev-sel",
+		HTTPClient:        hs.Client(),
+		Now:               func() time.Time { return time.Unix(59, 0).UTC() },
+	})
+	defer v.Logout()
+
+	if _, err := v.BeginPasswordLogin(t.Context(), email, []byte(password), "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		query   string
+		field   string
+		want    string
+		wantErr error
+	}{
+		{"GitHub", "password", "gh-pass", nil},
+		{"GitHub", "login.password", "gh-pass", nil},
+		{"GitHub", "login.username", "octocat", nil},
+		{"GitHub", "totp_secret", "GEZDGNBVGY3TQOJQ", nil},
+		{"GitHub", "uri", "https://github.com/login", nil},
+		{"GitHub", "uri.1", "https://api.github.com", nil},
+		{"GitHub", "login.uri.1", "https://api.github.com", nil},
+		{"GitHub", "uris", "https://github.com/login\nhttps://api.github.com", nil},
+		{"GitHub", "notes", "work login", nil},
+		{"GitHub", "id", "login-1", nil},
+		{"GitHub", "type", "login", nil},
+		{"GitHub", "API_KEY", "tok-123", nil},
+		{"GitHub", "fields.api_key", "tok-123", nil},
+		{"GitHub", "email", "custom@example.com", nil},
+		{"GitHub", "identity.email", "", vault.ErrFieldNotFound},
+		{"Corp Card", "card.number", "4111222233334444", nil},
+		{"Corp Card", "cvv", "987", nil},
+		{"Corp Card", "cardholder", "Alice Example", nil},
+		{"Corp Card", "brand", "Visa", nil},
+		{"Corp Card", "totp", "", vault.ErrNoTOTP},
+		{"Personal ID", "identity.email", "alice@identity.test", nil},
+		{"Personal ID", "phone", "+46700000000", nil},
+		{"Personal ID", "ssn", "123-45-6789", nil},
+		{"Personal ID", "username", "alice.id", nil},
+		{"Personal ID", "login.username", "", vault.ErrFieldNotFound},
+		{"GitHub", "nonexistent", "", vault.ErrFieldNotFound},
+	}
+
+	for _, tc := range tests {
+		got, err := v.GetItemField(tc.query, tc.field)
+		if tc.wantErr != nil {
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("GetItemField(%q, %q) err = %v, want %v", tc.query, tc.field, err, tc.wantErr)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("GetItemField(%q, %q) unexpected err: %v", tc.query, tc.field, err)
+			continue
+		}
+		if got.Value != tc.want {
+			t.Errorf("GetItemField(%q, %q) = %q, want %q", tc.query, tc.field, got.Value, tc.want)
+		}
+	}
+
+	totpFV, err := v.GetItemField("GitHub", "login.totp")
+	if err != nil || len(totpFV.Value) != 6 || totpFV.TOTPPeriod != 30 || totpFV.TOTPRemainingSeconds != 1 {
+		t.Fatalf("GetItemField(GitHub, login.totp) = (%+v, %v), want 6-digit period=30 rem=1", totpFV, err)
+	}
+}

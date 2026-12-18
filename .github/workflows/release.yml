@@ -82,4 +82,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd artifacts
-          gh release create "${GITHUB_REF_NAME}" --generate-notes ./*.tar.gz SHA256SUMS
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --generate-notes --verify-tag ./*.tar.gz SHA256SUMS

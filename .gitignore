@@ -2,6 +2,9 @@
 /bin/
 /bitwarden-server
 /bitwarden-client
+dist/
+.completions/
+.systemd/
 
 # Runtime / test artifacts
 *.sock

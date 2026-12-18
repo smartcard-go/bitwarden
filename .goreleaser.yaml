@@ -1,0 +1,120 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: bitwarden
+
+before:
+  hooks:
+    - sh -c 'mkdir -p .completions && go run ./cmd/bitwarden-client completion bash > .completions/bitwarden-client.bash && go run ./cmd/bitwarden-client completion zsh > .completions/_bitwarden-client && go run ./cmd/bitwarden-client completion fish > .completions/bitwarden-client.fish'
+    - sh -c 'mkdir -p .systemd && sed "s|ExecStart=%h/.local/bin/bitwarden-server|ExecStart=/usr/bin/bitwarden-server|" docs/systemd/bitwarden-server.service > .systemd/bitwarden-server.service'
+
+builds:
+  - &build
+    id: bitwarden-server
+    main: ./cmd/bitwarden-server
+    binary: bitwarden-server
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Tag }} -X main.commit={{ .ShortCommit }}
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - arm64
+      - amd64
+    overrides:
+      - goos: linux
+        goarch: amd64
+        env:
+          - CGO_ENABLED=0
+          - GOEXPERIMENT=runtimesecret
+      - goos: linux
+        goarch: arm64
+        env:
+          - CGO_ENABLED=0
+          - GOEXPERIMENT=runtimesecret
+  - <<: *build
+    id: bitwarden-client
+    main: ./cmd/bitwarden-client
+    binary: bitwarden-client
+
+archives:
+  - formats: [tar.gz]
+    ids:
+      - bitwarden-server
+      - bitwarden-client
+    files:
+      - LICENSE
+      - README.md
+      - src: docs/config.example.yaml
+        dst: .
+        strip_parent: true
+      - src: .completions/*
+        dst: completions
+        strip_parent: true
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else }}{{ .Arch }}{{ end }}
+
+nfpms:
+  - &package
+    id: deb
+    ids:
+      - bitwarden-server
+      - bitwarden-client
+    package_name: bitwarden
+    file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    maintainer: Christopher Lillthors <2980023+christopherL91@users.noreply.github.com>
+    vendor: smartcard-go
+    homepage: https://github.com/smartcard-go/bitwarden
+    description: |-
+      Pure-Go Bitwarden vault daemon and CLI client.
+
+      Pure-Go (CGO-free) Bitwarden server daemon (bitwarden-server) and CLI
+      client (bitwarden-client) using Connect-RPC v2 over hardened Unix domain
+      sockets, memguard enclave memory protection, Go runtime/secret hardening,
+      and FIDO2 PRF passwordless authentication.
+    license: MIT
+    section: utils
+    formats: [deb]
+    recommends: [libpcsclite1, pcscd]
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/bitwarden/LICENSE
+        type: license
+      - src: README.md
+        dst: /usr/share/doc/bitwarden/README.md
+        type: doc
+      - src: docs/config.example.yaml
+        dst: /usr/share/doc/bitwarden/config.example.yaml
+        type: doc
+      - src: .systemd/bitwarden-server.service
+        dst: /usr/lib/systemd/user/bitwarden-server.service
+      - src: .completions/bitwarden-client.bash
+        dst: /usr/share/bash-completion/completions/bitwarden-client
+      - src: .completions/_bitwarden-client
+        dst: /usr/share/zsh/vendor-completions/_bitwarden-client
+      - src: .completions/bitwarden-client.fish
+        dst: /usr/share/fish/vendor_completions.d/bitwarden-client.fish
+  - <<: *package
+    id: rpm
+    formats: [rpm]
+    recommends: [pcsc-lite-libs, pcsc-lite]
+
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: smartcard-go
+    name: bitwarden
+  footer: >-
+
+    ---
+
+    Released by [GoReleaser](https://github.com/goreleaser/goreleaser).

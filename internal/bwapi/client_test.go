@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"sync"
 	"testing"
 )
@@ -27,15 +26,8 @@ func TestNewClientEnforcesTLS13WithPQC(t *testing.T) {
 	if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion != tls.VersionTLS13 {
 		t.Fatalf("expected TLS MinVersion == TLS 1.3 (%d), got %+v", tls.VersionTLS13, tr.TLSClientConfig)
 	}
-	for _, wantCurve := range []tls.CurveID{
-		tls.X25519MLKEM768,
-		tls.SecP256r1MLKEM768,
-		tls.SecP384r1MLKEM1024,
-		tls.MLKEM1024,
-	} {
-		if !slices.Contains(tr.TLSClientConfig.CurvePreferences, wantCurve) {
-			t.Fatalf("CurvePreferences = %v, missing PQC algorithm %v", tr.TLSClientConfig.CurvePreferences, wantCurve)
-		}
+	if tr.TLSClientConfig.CurvePreferences != nil {
+		t.Fatalf("CurvePreferences must be nil to respect Go 1.27.5+ PQC defaults, got %v", tr.TLSClientConfig.CurvePreferences)
 	}
 }
 
@@ -71,14 +63,14 @@ func TestClientTLS13PQCHandshake(t *testing.T) {
 			wantCurve: tls.SecP384r1MLKEM1024,
 		},
 		{
-			name: "negotiates_mlkem1024",
+			name: "rejects_standalone_x25519",
 			serverTLS: func() *tls.Config {
 				return &tls.Config{
 					MinVersion:       tls.VersionTLS13,
-					CurvePreferences: []tls.CurveID{tls.MLKEM1024},
+					CurvePreferences: []tls.CurveID{tls.X25519},
 				}
 			},
-			wantCurve: tls.MLKEM1024,
+			wantErr: true,
 		},
 	}
 

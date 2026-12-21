@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,17 +22,9 @@ const (
 	defaultClientVer  = "2026.12.0"
 )
 
-var defaultCurvePreferences = []tls.CurveID{
-	tls.X25519MLKEM768,
-	tls.SecP256r1MLKEM768,
-	tls.SecP384r1MLKEM1024,
-	tls.MLKEM1024,
-	tls.CurveP384,
-	tls.CurveP521,
-	tls.X25519,
-	tls.CurveP256,
-}
-
+// defaultHTTPTransport enforces TLS 1.3 and intentionally leaves
+// CurvePreferences nil per https://go.dev/blog/go-256ecc-pqc so Go 1.27.5+
+// PQC defaults (X25519MLKEM768) and go.mod's `godebug tlskex=no256ecc` apply.
 var defaultHTTPTransport = newDefaultHTTPTransport()
 
 func newDefaultHTTPTransport() http.RoundTripper {
@@ -41,8 +32,7 @@ func newDefaultHTTPTransport() http.RoundTripper {
 	if !ok {
 		return &http.Transport{
 			TLSClientConfig: &tls.Config{
-				MinVersion:       tls.VersionTLS13,
-				CurvePreferences: slices.Clone(defaultCurvePreferences),
+				MinVersion: tls.VersionTLS13,
 			},
 		}
 	}
@@ -55,7 +45,7 @@ func newDefaultHTTPTransport() http.RoundTripper {
 	if cloned.TLSClientConfig.MinVersion < tls.VersionTLS13 {
 		cloned.TLSClientConfig.MinVersion = tls.VersionTLS13
 	}
-	cloned.TLSClientConfig.CurvePreferences = slices.Clone(defaultCurvePreferences)
+	cloned.TLSClientConfig.CurvePreferences = nil
 	return cloned
 }
 
